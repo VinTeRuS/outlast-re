@@ -591,7 +591,7 @@ const ImportDef kDefs[] = {
     {"d3dx9_43.dll", "D3DXPreprocessShader", Ret<6, 0x80004005u>},
     {"dbghelp.dll", "MiniDumpWriteDump", Ret<7, 0>}, {"dbghelp.dll", "StackWalk64", Ret<9, 0>},
     {"dbghelp.dll", "SymFunctionTableAccess64", Ret<2, 0>}, {"dbghelp.dll", "SymGetModuleBase64", Ret<2, 0>},
-    {"dbghelp.dll", "SymGetModuleInfo64", Ret<3, 0>}, {"dbghelp.dll", "SymGetOptions", Ret<0, 0>},
+    {"dbghelp.dll", "SymGetModuleInfo64", Ret<4, 0>}, {"dbghelp.dll", "SymGetOptions", Ret<0, 0>},
     {"dbghelp.dll", "SymSetSearchPath", Ret<2, 0>}, {"faultrep.dll", "ReportFault", Ret<2, 0>},
     {"gdi32.dll", "ChoosePixelFormat", Ret<2, 0>}, {"gdi32.dll", "CreateCompatibleBitmap", Ret<3, 0>},
     {"gdi32.dll", "CreateFontIndirectW", Ret<1, 0>}, {"gdi32.dll", "GetDIBits", Ret<7, 0>},
@@ -626,9 +626,6 @@ const ImportDef kDefs[] = {
     {"user32.dll", "SetForegroundWindow", Ret<1, 1>}, {"user32.dll", "SetWindowPlacement", Ret<2, 1>},
     {"user32.dll", "ShowOwnedPopups", Ret<2, 1>}, {"user32.dll", "ToUnicodeEx", Ret<7, 0>},
     {"user32.dll", "UnregisterDeviceNotification", Ret<1, 1>}, {"user32.dll", "UnregisterHotKey", Ret<2, 1>},
-    // XAudio2 side libraries (cdecl; the audio port is separate): fail so the game runs without 3D audio and effects
-    {"x3daudio1_7.dll", "X3DAudioInitialize", Ret<0, 0x80004005u>}, {"x3daudio1_7.dll", "X3DAudioCalculate", Ret<0, 0>},
-    {"xapofx1_5.dll", "CreateFX", Ret<0, 0x80004005u>},
     {"wininet.dll", "InternetOpenW", Ret<5, 0>}, {"wininet.dll", "InternetConnectW", Ret<8, 0>},
     {"wininet.dll", "HttpOpenRequestW", Ret<8, 0>}, {"wininet.dll", "HttpQueryInfoW", Ret<5, 0>},
     {"wininet.dll", "HttpSendRequestW", Ret<5, 0>}, {"wininet.dll", "InternetAttemptConnect", Ret<1, 12029>},

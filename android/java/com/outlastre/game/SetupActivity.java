@@ -29,7 +29,7 @@ import java.io.OutputStream;
 /**
  * Launcher: finds the game files and starts GameActivity, or explains where to put them. The game can live in the
  * app's own folder (Android/data/com.outlastre.game/files/game, which file managers often cannot open on Android 11+)
- * or in /sdcard/Mafia II, which needs "all files access" (storage permission before Android 11).
+ * or in /sdcard/Outlast, which needs "all files access" (storage permission before Android 11).
  */
 public class SetupActivity extends Activity {
     /** Shown on the setup screen and in the in-game settings panel. */
@@ -48,7 +48,7 @@ public class SetupActivity extends Activity {
         }
     }
 
-    private static final String EXE = "pc/mafia2.exe";
+    private static final String EXE = "Binaries/Win32/OLGame.exe";
     private static final int REQUEST_STORAGE = 1;
 
     private File appGame() {
@@ -72,11 +72,10 @@ public class SetupActivity extends Activity {
     }
 
     /**
-     * Files the game needs: the installed game folder (pc, edit and the rest) and the recompiled PhysX images in
-     * physx/, which come from the game's own PhysX installer (see README).
+     * Files the game needs: the installed game folder , which come from the game's own PhysX installer (see README).
      */
     private static final String[] REQUIRED = {
-        EXE, "pc/APEX_release.dll", "pc/APEX_Clothing.dll", "pc/sds", "physx/PhysXCore_283.dll", "physx/NxCooking_283.dll",
+        EXE, "OLGame", "Engine", "extra/PhysXCore.dll", "extra/PhysXCooking.dll", "extra/APEX_Clothing_x86.dll",
     };
 
     /** `rel` under `dir`, each path component matched ignoring case (as the game does on Windows); null if absent. */
@@ -225,8 +224,8 @@ public class SetupActivity extends Activity {
             p.setTextColor(Color.rgb(255, 120, 100));
             col.addView(p);
         }
-        col.addView(text("Copy your installed Mafia II folder from the PC (the one with pc, edit and the rest), plus the "
-                + "physx folder with PhysXCore_283.dll and NxCooking_283.dll, to one of these places:", 15, false));
+        col.addView(text("Copy the Binaries/Win32, OLGame and Engine folders of your installed Outlast from the PC, plus "
+                + "an extra folder with the PhysX and APEX DLLs (tools/push_game.sh shows the list), into a game folder at one of these places:", 15, false));
         col.addView(text("1. " + (app != null ? app.getAbsolutePath() : "Android/data/" + getPackageName()
                 + "/files/game") + "\n   The folder exists now. On Android 11+ most file managers cannot open "
                 + "Android/data; copy from a PC over USB, or use option 2.", 14, false));

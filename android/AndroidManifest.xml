@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Mafia II native Android port by VinTeRuS. The APK contains only the port's code and open-source libraries; the game files are
-     copied by the user to /sdcard/Android/data/com.outlastre.game/files/game or /sdcard/Mafia II (SetupActivity). -->
+<!-- Outlast native Android port by VinTeRuS. The APK contains only the port's code and open-source libraries; the game files are
+     copied by the user to /sdcard/Android/data/com.outlastre.game/files/game or /sdcard/Outlast (SetupActivity). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.outlastre.game"
     android:versionCode="6"
@@ -14,12 +14,12 @@
     <uses-feature android:name="android.hardware.type.pc" android:required="false" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Only for a game folder in shared storage (/sdcard/Mafia II); asked for on the setup screen. -->
+    <!-- Only for a game folder in shared storage (/sdcard/Outlast); asked for on the setup screen. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <application
-        android:label="Mafia II · VinTeRuS"
+        android:label="Outlast"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:hasCode="true"
@@ -37,7 +37,7 @@
 
         <activity
             android:name="com.outlastre.game.SetupActivity"
-            android:label="Mafia II · VinTeRuS"
+            android:label="Outlast"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
@@ -49,7 +49,7 @@
 
         <activity
             android:name="com.outlastre.game.GameActivity"
-            android:label="Mafia II · VinTeRuS"
+            android:label="Outlast"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:alwaysRetainTaskState="true"

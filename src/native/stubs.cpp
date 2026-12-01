@@ -308,7 +308,7 @@ void p_GetModuleInformation(Ctx* c) {
 void dh_SymInitialize(Ctx* c) { Return(c, 0, 3); }
 void dh_SymSetOptions(Ctx* c) { Return(c, Arg(c, 0), 1); }
 void dh_SymCleanup(Ctx* c) { Return(c, 1, 1); }
-void dh_SymLoadModule64(Ctx* c) { Return(c, 0, 8); }  // hProcess, hFile, name, module, base (64), size
+void dh_SymLoadModule64(Ctx* c) { Return(c, 0, 7); }  // hProcess, hFile, name, module, base (64), size
 void dh_SymGetSymFromAddr64(Ctx* c) { Return(c, 0, 5); }  // hProcess, address (64), displacement*, symbol*
 void dh_SymGetLineFromAddr64(Ctx* c) { Return(c, 0, 5); }
 void dh_UnDecorateSymbolName(Ctx* c) {

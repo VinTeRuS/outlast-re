@@ -40,7 +40,7 @@ RECOMP_OPT := -O2
 TSO ?= 1
 RECOMP_EXTRA := $(if $(filter 1,$(TSO)),-DRECOMP_TSO)
 DEP_INCLUDES := -I$(DEPS)/include
-LDFLAGS := -shared -Wl,-Bsymbolic -static-libstdc++ -Wl,--no-undefined -L$(DEPS)/lib -ldxvk_d3d9 -lSDL2 -llog -landroid
+LDFLAGS := -shared -Wl,-Bsymbolic -static-libstdc++ -Wl,--no-undefined -L$(DEPS)/lib -ldxvk_d3d9 -lFAudio -lSDL2 -llog -landroid
 # Adreno: Turnip and libadrenotools from android/build-turnip.sh (arm64 only; built without them otherwise).
 TURNIP ?= $(HOME)/outlast-re-data/android-turnip
 ifneq ($(and $(filter arm64-v8a,$(ABI)),$(wildcard $(TURNIP)/lib/libadrenotools.a)),)
@@ -66,14 +66,17 @@ DXVK_LIB ?= $(DXVK)/build-native/src/d3d9
 FFMPEG_CFLAGS := $(shell pkg-config --cflags libavformat libavcodec libavutil 2>/dev/null)
 FFMPEG_LIBS := $(shell pkg-config --libs libavformat libavcodec libavutil 2>/dev/null)
 TARGET_FLAGS := $(if $(FFMPEG_LIBS),-DOUTLASTRE_FFMPEG $(FFMPEG_CFLAGS))
-DEP_INCLUDES :=
-LDFLAGS := $(FFMPEG_LIBS) -pthread -L$(DXVK_LIB) -Wl,-rpath,$(DXVK_LIB) -ldxvk_d3d9 -lSDL2
+# FAudio (XAudio2 reimplementation, zlib license) built beside the Prototype port's deps.
+FAUDIO ?= $(HOME)/proto-re-data/deps/FAudio
+FAUDIO_LIB ?= $(FAUDIO)/build-native
+DEP_INCLUDES := -I$(FAUDIO)/include
+LDFLAGS := $(FFMPEG_LIBS) -pthread -L$(DXVK_LIB) -Wl,-rpath,$(DXVK_LIB) -ldxvk_d3d9 -L$(FAUDIO_LIB) -Wl,-rpath,$(FAUDIO_LIB) -lFAudio -lSDL2
 BINARY := outlast-native
 endif
 
 SRCS := main.cpp memory.cpp loader.cpp imports.cpp runtime.cpp thread.cpp kernel32.cpp msvcrt.cpp user32.cpp \
         advapi32.cpp misc.cpp d3d9.cpp input.cpp dinput.cpp gamepad.cpp config.cpp watchdog.cpp vulkan_driver.cpp \
-        perf_hint.cpp stubs.cpp dsound.cpp profiler.cpp bf2_imports.cpp game_imports.cpp bink.cpp debug.cpp autoplay.cpp ol_imports.cpp
+        perf_hint.cpp stubs.cpp dsound.cpp profiler.cpp bf2_imports.cpp game_imports.cpp bink.cpp debug.cpp autoplay.cpp ol_imports.cpp xaudio2.cpp
 EXTRA_IMAGES := physxcore physxcooking physxloader physxextensions nxcharacter apexframework_x86 apex_clothing_x86 apex_destructible_x86 libogg libvorbisfile libvorbis msvcr100 msvcp100
 GEN := $(wildcard $(RECOMP_DIR)/*.c)
 GENX := $(foreach i,$(EXTRA_IMAGES),$(wildcard ../../build/recomp/$(i)/*.c))

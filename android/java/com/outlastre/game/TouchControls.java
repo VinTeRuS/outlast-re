@@ -39,7 +39,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * On-screen controls drawn over the game in the style of the Prototype port, in Mafia II's colours (cream rings on black, red when pressed,
+ * On-screen controls drawn over the game in the style of the Prototype port, in cream on black (cream rings on black, red when pressed,
  * bracket corners). Everything goes into SDL as real keyboard and mouse input, so the engine sees it both as window
  * messages and through DirectInput.
  *
@@ -108,42 +108,19 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // manual (MANUAL.PDF, "Управление": car F enter/exit, Space handbrake, E horn, L speed limiter).
     private static final int FOOT = 1, CAR = 2, MENU = 4, MORE = 8, WEAP = 16;  // WEAP: the weapon row (ОРУЖИЕ open)
     private final Button[] buttons = {
-        new Button("ПАУЗА", "pause", KeyEvent.KEYCODE_ESCAPE, 0, true, 92, false, 34, 17, FOOT | CAR | MENU),
+        new Button("ПАУЗА", "pause", KeyEvent.KEYCODE_ESCAPE, 0, true, 92, false, 34, 17, FOOT | MENU),
         new Button("ОК", "ok", KeyEvent.KEYCODE_ENTER, 0, true, 136, false, 34, 17, MENU),
-        new Button("КАРТА", "map", KeyEvent.KEYCODE_M, 0, true, 136, false, 34, 17, FOOT | CAR),
-        new Button("ОРУЖИЕ", "weapon", 0, 0, true, 180, false, 34, 17, FOOT | CAR),
-        new Button("ЕЩЁ", "more", 0, 0, true, 224, false, 34, 17, FOOT),
-        new Button("ГРАНАТА", "grenade", KeyEvent.KEYCODE_1, 0, true, 224, false, 78, 17, MORE),  // the first mission needs it
-        new Button("КАМЕРА", "txt", 0, MOUSE_MIDDLE, true, 92, false, 78, 17, MORE),  // centre the camera behind Vito
-        new Button("ПРИСЕД", "crouch", KeyEvent.KEYCODE_C, 0, true, 180, false, 78, 17, MORE),
-        new Button("БЕГ", "run", KeyEvent.KEYCODE_SHIFT_LEFT, 0, true, 136, false, 78, 17, MORE),
-        // on foot
-        new Button("ОГОНЬ", "fire", 0, MOUSE_LEFT, true, 66, true, 66, 34, FOOT | CAR),
-        new Button("ПРИЦЕЛ", "aim", 0, MOUSE_RIGHT, true, 164, true, 60, 24, FOOT | CAR),
-        new Button("ДЕЙСТВИЕ", "hand", KeyEvent.KEYCODE_E, 0, true, 136, true, 136, 22, FOOT),
+        new Button("ЖУРНАЛ", "txt", KeyEvent.KEYCODE_TAB, 0, true, 136, false, 34, 17, FOOT),
+        // on foot: the game's DefaultInput.ini keys (LMB use, RMB camcorder, F night vision, Q/E lean, R batteries)
+        new Button("ДЕЙСТВИЕ", "hand", 0, MOUSE_LEFT, true, 66, true, 66, 34, FOOT),
+        new Button("КАМЕРА", "aim", 0, MOUSE_RIGHT, true, 164, true, 60, 24, FOOT),
         new Button("ПРЫЖОК", "jump", KeyEvent.KEYCODE_SPACE, 0, true, 62, true, 162, 22, FOOT),
-        new Button("СЕСТЬ", "car", KeyEvent.KEYCODE_F, 0, true, 240, true, 104, 19, FOOT),
-        new Button("УКРЫТИЕ", "cover", KeyEvent.KEYCODE_CTRL_LEFT, 0, true, 182, true, 200, 19, FOOT),
-        new Button("ОБОЙМА", "reload", KeyEvent.KEYCODE_R, 0, true, 96, true, 236, 17, FOOT),
-        new Button("УДАР", "fist", KeyEvent.KEYCODE_Q, 0, true, 238, true, 32, 19, FOOT),
-        // in a car
-        new Button("РУЧНИК", "brake", KeyEvent.KEYCODE_SPACE, 0, true, 136, true, 136, 24, CAR),
-        new Button("ВЫЙТИ", "exit", KeyEvent.KEYCODE_F, 0, true, 62, true, 162, 20, CAR),
-        new Button("СИГНАЛ", "horn", KeyEvent.KEYCODE_E, 0, true, 240, true, 104, 17, CAR),
-        new Button("ЛИМИТ", "limiter", KeyEvent.KEYCODE_L, 0, true, 312, false, 34, 17, CAR),
-        new Button("ГАЗ", "txt", KeyEvent.KEYCODE_W, 0, true, 182, true, 200, 24, CAR),  // pedals besides the stick
-        new Button("ТОРМОЗ", "txt", KeyEvent.KEYCODE_S, 0, true, 96, true, 236, 20, CAR),
-        new Button("КАМЕРА", "txt", 0, MOUSE_MIDDLE, true, 224, false, 34, 17, CAR),  // switch the driving camera
-        new Button("РАДИО", "txt", KeyEvent.KEYCODE_PERIOD, 0, true, 268, false, 34, 17, CAR),  // next station
-        new Button("НАЗАД", "txt", KeyEvent.KEYCODE_SHIFT_LEFT, 0, true, 240, true, 32, 17, CAR),  // look back (hold)
-        // steering buttons instead of the stick in a car (setting "Руль в машине: Кнопки", #58)
-        new Button("РУЛЬ ВЛЕВО", "left", KeyEvent.KEYCODE_A, 0, false, 70, true, 90, 32, CAR),
-        new Button("РУЛЬ ВПРАВО", "right", KeyEvent.KEYCODE_D, 0, false, 190, true, 90, 32, CAR),
-        // weapon row (the game's numpad weapon groups, manual p. 10)
-        new Button("ВИНТОВКИ", "txt", KeyEvent.KEYCODE_NUMPAD_2, 0, true, 224, false, 122, 19, WEAP),
-        new Button("КУЛАКИ", "txt", KeyEvent.KEYCODE_NUMPAD_4, 0, true, 180, false, 122, 19, WEAP),
-        new Button("ПИСТОЛЕТЫ", "txt", KeyEvent.KEYCODE_NUMPAD_6, 0, true, 136, false, 122, 19, WEAP),
-        new Button("АВТОМАТЫ", "txt", KeyEvent.KEYCODE_NUMPAD_8, 0, true, 92, false, 122, 19, WEAP),
+        new Button("ПРИСЕД", "crouch", KeyEvent.KEYCODE_CTRL_LEFT, 0, true, 136, true, 136, 22, FOOT),
+        new Button("БЕГ", "run", KeyEvent.KEYCODE_SHIFT_LEFT, 0, true, 182, true, 200, 19, FOOT),
+        new Button("НОЧЬ", "txt", KeyEvent.KEYCODE_F, 0, true, 240, true, 104, 19, FOOT),
+        new Button("БАТАРЕЯ", "reload", KeyEvent.KEYCODE_R, 0, true, 96, true, 236, 17, FOOT),
+        new Button("НАКЛ. Л", "txt", KeyEvent.KEYCODE_Q, 0, false, 70, true, 250, 17, FOOT),
+        new Button("НАКЛ. П", "txt", KeyEvent.KEYCODE_E, 0, false, 190, true, 250, 17, FOOT),
         // menus: arrow keys (the game's menus take them like a keyboard), next to the cursor
         new Button("ВВЕРХ", "up", KeyEvent.KEYCODE_DPAD_UP, 0, false, 120, true, 190, 26, MENU),
         new Button("ВНИЗ", "down", KeyEvent.KEYCODE_DPAD_DOWN, 0, false, 120, true, 70, 26, MENU),
@@ -320,7 +297,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             "Свой драйвер: файл .so или .zip (PanVK для Mali, Turnip для Adreno)", "Custom driver: a .so or .zip file (PanVK for Mali, Turnip for Adreno)",
             "Рендер «Для старых GPU»: если игра не запускается или картинка с мусором; Авто выбирает сам", "Renderer \"For old GPUs\": if the game does not start or shows garbage; Auto picks by itself",
             "Рендер", "Renderer", "Для старых GPU", "For old GPUs", "Стандартный", "Standard", "АВТО", "CAR", "ИГРА", "GAME", "МЕНЮ", "MENU",
-            "ПАУЗА", "PAUSE", "ОК", "OK", "КАРТА", "MAP", "ОРУЖИЕ", "WEAPON", "ЕЩЁ", "MORE", "ГРАНАТА", "GRENADE", "КАМЕРА", "CAMERA", "РАДИО", "RADIO", "НАЗАД", "LOOK BACK", "ВИНТОВКИ", "RIFLES", "КУЛАКИ", "FISTS", "ПИСТОЛЕТЫ", "PISTOLS", "АВТОМАТЫ", "SMGS",
+            "ПАУЗА", "PAUSE", "ОК", "OK", "КАМЕРА", "CAMCORDER", "ЖУРНАЛ", "JOURNAL", "НОЧЬ", "NIGHT", "БАТАРЕЯ", "BATTERY", "НАКЛ. Л", "LEAN L", "НАКЛ. П", "LEAN R",
             "ПРИСЕД", "CROUCH", "БЕГ", "RUN", "ОГОНЬ", "FIRE", "ПРИЦЕЛ", "AIM", "ВВЕРХ", "UP", "ВНИЗ", "DOWN", "ВЛЕВО", "LEFT", "ВПРАВО", "RIGHT", "ДЕЙСТВИЕ", "ACTION",
             "ПРЫЖОК", "JUMP", "СЕСТЬ", "ENTER CAR", "УКРЫТИЕ", "COVER", "ОБОЙМА", "RELOAD", "УДАР", "PUNCH",
             "РУЧНИК", "HANDBRAKE", "ВЫЙТИ", "EXIT CAR", "СИГНАЛ", "HORN", "ЛИМИТ", "LIMITER",
@@ -685,7 +662,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             return;
         }
         if ((b.ctx & WEAP) != 0) weaponOpen = false;  // a weapon group was picked
-        if (b.keycode == KeyEvent.KEYCODE_F && !stateKnown) manualCar = !manualCar;  // the game cannot tell: guess
         if (aimToggle && "aim".equals(b.icon)) {
             aimLatched = !aimLatched;
             mouseButton(MOUSE_RIGHT, aimLatched, lastMouseX, lastMouseY);
@@ -706,7 +682,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             gameMode = false;
             return;
         }
-        if (b.keycode == KeyEvent.KEYCODE_F && !stateKnown) inCar = manualCar;
         if (aimToggle && "aim".equals(b.icon)) return;  // stays held until the next tap
         // The game reads keys and buttons once a frame: a tap shorter than a frame was pressed and let go between two
         // reads and never seen (#51, a phone with a fast touch screen). Hold at least MIN_HOLD_MS; if the button is

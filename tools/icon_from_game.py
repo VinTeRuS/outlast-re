@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""icon_from_game.py GAME_DIR OUT_RES: launcher icon from the game's own icon.ico (the red II with the gangster), red on
-black like the title screen. Written into a resource overlay at build time, so no game asset is kept in the repo."""
-import os, sys
+"""icon_from_game.py GAME_DIR OUT_RES: launcher icon from the game's own goggame-*.ico, on
+black. Written into a resource overlay at build time, so no game asset is kept in the repo."""
+# Run with python3 -I: tools/disas.py would shadow the stdlib dis that Pillow imports.
+import glob, os, sys
 from PIL import Image
 
 game, out = sys.argv[1], sys.argv[2]
-ico = Image.open(os.path.join(game, "icon.ico"))
+ico = Image.open(glob.glob(os.path.join(game, "goggame-*.ico"))[0])
 ico.size = max(ico.info.get("sizes", {(256, 256)}))
 ico.load()
 logo = ico.convert("RGBA")

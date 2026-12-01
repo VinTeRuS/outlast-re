@@ -4,7 +4,7 @@
 #
 # Usage: android/build-apk.sh [abi ...]          (default: arm64-v8a)
 # Needs: build/android/<abi>/libmain.so (make -C src/native PLATFORM=android ABI=<abi>) and the libraries from
-# android/build-deps.sh in $DEPS_ROOT/<abi>/lib. Output: build/apk/mafia2.apk
+# android/build-deps.sh in $DEPS_ROOT/<abi>/lib. Output: build/apk/outlast.apk
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,12 +29,12 @@ javac --release 11 -encoding UTF-8 -nowarn -cp "$PLATFORM_JAR" -d "$OUT/classes"
 
 # Resources (launcher icon; tools/make_icon.py draws it).
 "$BUILD_TOOLS/aapt2" compile --dir "$ROOT/android/res" -o "$OUT/res.zip"
-# The original Mafia II icon from the user's own game folder replaces the drawn one (not stored in the repo).
+# The game's own icon from the user's own game folder replaces the drawn one (not stored in the repo).
 GAME_ICON_DIR=${OUTLASTRE_GAME:-$HOME/outlast-re-data/game}
 GAME_RES=()
-if [ -e "$GAME_ICON_DIR/icon.ico" ]; then
+if ls "$GAME_ICON_DIR"/goggame-*.ico >/dev/null 2>&1; then
     rm -rf "$OUT/res_game"
-    python3 "$ROOT/tools/icon_from_game.py" "$GAME_ICON_DIR" "$OUT/res_game"
+    python3 -I "$ROOT/tools/icon_from_game.py" "$GAME_ICON_DIR" "$OUT/res_game"
     "$BUILD_TOOLS/aapt2" compile --dir "$OUT/res_game" -o "$OUT/res_game.zip"
     GAME_RES=(-R "$OUT/res_game.zip")
 fi
@@ -70,5 +70,5 @@ done
 
 "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$OUT/base.apk" "$OUT/aligned.apk"
 "$BUILD_TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
-    --out "$OUT/mafia2.apk" "$OUT/aligned.apk"
-ls -la "$OUT/mafia2.apk"
+    --out "$OUT/outlast.apk" "$OUT/aligned.apk"
+ls -la "$OUT/outlast.apk"
