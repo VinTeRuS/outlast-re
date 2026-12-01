@@ -39,14 +39,14 @@ def main():
     ap.add_argument("--serial")
     ap.add_argument("--log")
     ap.add_argument("--last", type=int, default=3)
-    ap.add_argument("--lib", help="unstripped module the offsets refer to (PC: build/native/mafia2-native)")
+    ap.add_argument("--lib", help="unstripped module the offsets refer to (PC: build/native/outlast-native)")
     ap.add_argument("--nm", help="nm to read it with (PC: nm)")
     a = ap.parse_args()
     global LIB, NDK_NM
     LIB = a.lib or LIB
     NDK_NM = a.nm or NDK_NM
-    text = open(a.log, errors="replace").read() if a.log else adb(a.serial, "logcat", "-d", "-s", "mafia2re")
-    lines = [re.sub(r"^.*?mafia2re: ", "", l) for l in text.splitlines() if "mafia2re:" in l or not a.log or True]
+    text = open(a.log, errors="replace").read() if a.log else adb(a.serial, "logcat", "-d", "-s", "outlastre")
+    lines = [re.sub(r"^.*?mafia2re: ", "", l) for l in text.splitlines() if "outlastre:" in l or not a.log or True]
     # CPU reports
     reports, cur = [], None
     for l in lines:
@@ -74,7 +74,7 @@ def main():
         for fn, cnt in per.most_common(40):
             print(f"  {100.0 * cnt / max(total, 1):5.1f}%  {fn}")
         names_by_tid = {}
-        pid = adb(a.serial, "shell", "pidof", "com.mafia2re.game").strip()
+        pid = adb(a.serial, "shell", "pidof", "com.outlastre.game").strip()
         if pid:
             for row in adb(a.serial, "shell", "ps", "-T", "-p", pid).splitlines()[1:]:
                 p = row.split()
@@ -89,7 +89,7 @@ def main():
         for tid, cnt in th.most_common(10):
             print(f"  {100.0 * cnt / max(total, 1):5.1f}%  {tid} {names_by_tid.get(tid, '')}")
     else:
-        print("CPU: no profile reports (cpu_profile = 1 in mafia2re.ini?)")
+        print("CPU: no profile reports (cpu_profile = 1 in outlastre.ini?)")
     gpu = [i for i, l in enumerate(lines) if l.startswith("gpu: frame")]
     for i in gpu[-2:]:
         print(lines[i])

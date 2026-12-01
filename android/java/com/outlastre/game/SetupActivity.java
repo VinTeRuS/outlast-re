@@ -1,4 +1,4 @@
-package com.mafia2re.game;
+package com.outlastre.game;
 
 import android.Manifest;
 import android.app.Activity;
@@ -28,13 +28,13 @@ import java.io.OutputStream;
 
 /**
  * Launcher: finds the game files and starts GameActivity, or explains where to put them. The game can live in the
- * app's own folder (Android/data/com.mafia2re.game/files/game, which file managers often cannot open on Android 11+)
+ * app's own folder (Android/data/com.outlastre.game/files/game, which file managers often cannot open on Android 11+)
  * or in /sdcard/Mafia II, which needs "all files access" (storage permission before Android 11).
  */
 public class SetupActivity extends Activity {
     /** Shown on the setup screen and in the in-game settings panel. */
     // The native library checks CREDIT (GameActivity hands it over): a build without it does not start.
-    static final String CREDIT = "Mafia II Android port by VinTeRuS";
+    static final String CREDIT = "Outlast Android port by VinTeRuS";
     static final String CREDIT_URL = "patreon.com/cw/VinTeRuS";
     static final String SUPPORT_URL = "https://www.patreon.com/cw/VinTeRuS/membership";
 
@@ -57,7 +57,7 @@ public class SetupActivity extends Activity {
     }
 
     private static File sharedGame() {
-        return new File(Environment.getExternalStorageDirectory(), "Mafia II");
+        return new File(Environment.getExternalStorageDirectory(), "Outlast");
     }
 
     private boolean hasSharedAccess() {
@@ -128,15 +128,15 @@ public class SetupActivity extends Activity {
 
     private void launch(File gameDir) {
         try {
-            if (gameDir == null) Os.unsetenv("MAFIA2RE_GAME");
-            else Os.setenv("MAFIA2RE_GAME", gameDir.getAbsolutePath(), true);
+            if (gameDir == null) Os.unsetenv("OUTLASTRE_GAME");
+            else Os.setenv("OUTLASTRE_GAME", gameDir.getAbsolutePath(), true);
         } catch (ErrnoException ignored) {
             // the native side falls back to the app folder
         }
         File driver = installCustomDriver();
         try {
-            if (driver == null) Os.unsetenv("MAFIA2RE_CUSTOM_DRIVER");
-            else Os.setenv("MAFIA2RE_CUSTOM_DRIVER", driver.getAbsolutePath(), true);
+            if (driver == null) Os.unsetenv("OUTLASTRE_CUSTOM_DRIVER");
+            else Os.setenv("OUTLASTRE_CUSTOM_DRIVER", driver.getAbsolutePath(), true);
         } catch (ErrnoException ignored) {
             // the bundled drivers are used
         }
@@ -146,7 +146,7 @@ public class SetupActivity extends Activity {
 
     /**
      * A user-supplied Vulkan driver (a Turnip build for Adreno, PanVK for Mali; the settings panel can pick one) in
-     * Android/data/com.mafia2re.game/files/driver/: copied into the app's private storage, where the linker may load
+     * Android/data/com.outlastre.game/files/driver/: copied into the app's private storage, where the linker may load
      * it from (not from shared storage). Returns the private copy, or null when there is none (the copy is removed
      * when the user removes the driver).
      */

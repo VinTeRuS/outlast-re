@@ -1,5 +1,5 @@
 # Native host (no Wine): the recompiled engine plus the Win32 emulation layer.
-#   make                         Linux x86-64 executable (build/native/mafia2-native)
+#   make                         Linux x86-64 executable (build/native/outlast-native)
 #   make PLATFORM=android [ABI=arm64-v8a|x86_64]
 #                                libmain.so for the APK (android/build-apk.sh), against the libraries from
 #                                android/build-deps.sh
@@ -7,7 +7,7 @@ PLATFORM ?= linux
 # Generated at the exe's own base: third_party/x86recomp/tools/recomp.py --functions all --split 400 --out build/recomp/all
 RECOMP_DIR ?= ../../build/recomp/all
 RUNTIME := ../../third_party/x86recomp/runtime
-DXVK ?= $(HOME)/mafia2-re-data/deps/dxvk
+DXVK ?= $(HOME)/outlast-re-data/deps/dxvk
 # Guest memory: a 4 GiB window at 64 GiB (guest.h kGuestBase), clear of the low 4 GiB that Android's Java heap and
 # Qualcomm's GPU driver use.
 NANTRIP ?= 0
@@ -24,7 +24,7 @@ CXXFLAGS = -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter $(COMMON_FLAGS)
 ifeq ($(PLATFORM),android)
 ABI ?= arm64-v8a
 NDK ?= $(HOME)/Android/Sdk/ndk/28.2.13676358
-DEPS ?= $(HOME)/mafia2-re-data/android-deps/$(ABI)
+DEPS ?= $(HOME)/outlast-re-data/android-deps/$(ABI)
 TRIPLE := $(if $(filter x86_64,$(ABI)),x86_64,aarch64)-linux-android26
 TOOLCHAIN := $(NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin
 CXX := $(TOOLCHAIN)/$(TRIPLE)-clang++
@@ -42,20 +42,20 @@ RECOMP_EXTRA := $(if $(filter 1,$(TSO)),-DRECOMP_TSO)
 DEP_INCLUDES := -I$(DEPS)/include
 LDFLAGS := -shared -Wl,-Bsymbolic -static-libstdc++ -Wl,--no-undefined -L$(DEPS)/lib -ldxvk_d3d9 -lSDL2 -llog -landroid
 # Adreno: Turnip and libadrenotools from android/build-turnip.sh (arm64 only; built without them otherwise).
-TURNIP ?= $(HOME)/mafia2-re-data/android-turnip
+TURNIP ?= $(HOME)/outlast-re-data/android-turnip
 ifneq ($(and $(filter arm64-v8a,$(ABI)),$(wildcard $(TURNIP)/lib/libadrenotools.a)),)
-DEP_INCLUDES += -I$(TURNIP)/include -DMAFIA2RE_ADRENOTOOLS
+DEP_INCLUDES += -I$(TURNIP)/include -DOUTLASTRE_ADRENOTOOLS
 LDFLAGS += -L$(TURNIP)/lib -ladrenotools -llinkernsbypass -ldl \
-           -Wl,--defsym=android_get_device_api_level=mafia2re_device_api_level
+           -Wl,--defsym=android_get_device_api_level=outlastre_device_api_level
 # The driver probe program (turnip_probe.cpp): API 29 like libadrenotools, plain ARMv8.0 so one build runs on all.
 EXTRA := $(OUT)/libturnipprobe.so
 endif
 BINARY := libmain.so
-# Bink videos: static FFmpeg with only the Bink demuxer and decoders (~/mafia2-re-data/android-ffmpeg, see README).
-FFMPEG_ANDROID ?= $(HOME)/mafia2-re-data/android-ffmpeg
+# Bink videos: static FFmpeg with only the Bink demuxer and decoders (~/outlast-re-data/android-ffmpeg, see README).
+FFMPEG_ANDROID ?= $(HOME)/outlast-re-data/android-ffmpeg
 ifneq ($(wildcard $(FFMPEG_ANDROID)/lib/libavcodec.a),)
 LDFLAGS += -L$(FFMPEG_ANDROID)/lib -lavformat -lavcodec -lavutil -lm
-BINK_FLAGS := -DMAFIA2RE_FFMPEG -I$(FFMPEG_ANDROID)/include
+BINK_FLAGS := -DOUTLASTRE_FFMPEG -I$(FFMPEG_ANDROID)/include
 endif
 else
 CXX ?= g++
@@ -65,16 +65,16 @@ OUT ?= ../../build/native
 DXVK_LIB ?= $(DXVK)/build-native/src/d3d9
 FFMPEG_CFLAGS := $(shell pkg-config --cflags libavformat libavcodec libavutil 2>/dev/null)
 FFMPEG_LIBS := $(shell pkg-config --libs libavformat libavcodec libavutil 2>/dev/null)
-TARGET_FLAGS := $(if $(FFMPEG_LIBS),-DMAFIA2RE_FFMPEG $(FFMPEG_CFLAGS))
+TARGET_FLAGS := $(if $(FFMPEG_LIBS),-DOUTLASTRE_FFMPEG $(FFMPEG_CFLAGS))
 DEP_INCLUDES :=
 LDFLAGS := $(FFMPEG_LIBS) -pthread -L$(DXVK_LIB) -Wl,-rpath,$(DXVK_LIB) -ldxvk_d3d9 -lSDL2
-BINARY := mafia2-native
+BINARY := outlast-native
 endif
 
 SRCS := main.cpp memory.cpp loader.cpp imports.cpp runtime.cpp thread.cpp kernel32.cpp msvcrt.cpp user32.cpp \
         advapi32.cpp misc.cpp d3d9.cpp input.cpp dinput.cpp gamepad.cpp config.cpp watchdog.cpp vulkan_driver.cpp \
-        perf_hint.cpp stubs.cpp dsound.cpp profiler.cpp bf2_imports.cpp m2_imports.cpp m2_script.cpp bink.cpp debug.cpp autoplay.cpp
-EXTRA_IMAGES := physxcore nxcooking apex_release apex_clothing apex_destructible apex_emitter apex_iofx apex_particles
+        perf_hint.cpp stubs.cpp dsound.cpp profiler.cpp bf2_imports.cpp game_imports.cpp bink.cpp debug.cpp autoplay.cpp ol_imports.cpp
+EXTRA_IMAGES := physxcore physxcooking physxloader physxextensions nxcharacter apexframework_x86 apex_clothing_x86 apex_destructible_x86 libogg libvorbisfile libvorbis msvcr100 msvcp100
 GEN := $(wildcard $(RECOMP_DIR)/*.c)
 GENX := $(foreach i,$(EXTRA_IMAGES),$(wildcard ../../build/recomp/$(i)/*.c))
 OBJS = $(SRCS:%.cpp=$(OUT)/%.o) $(GEN:$(RECOMP_DIR)/%.c=$(OUT)/gen/%.o) $(patsubst ../../build/recomp/%.c,$(OUT)/genx/%.o,$(GENX))

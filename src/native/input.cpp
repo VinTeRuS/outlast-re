@@ -433,7 +433,7 @@ void InjectMouseButton(int button, bool down) {
 
 #ifdef __ANDROID__
 #include <jni.h>
-extern "C" JNIEXPORT void JNICALL Java_com_mafia2re_game_TouchControls_nativeSetCameraMode(JNIEnv*, jclass, jboolean on) {
+extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_TouchControls_nativeSetCameraMode(JNIEnv*, jclass, jboolean on) {
     native::g_camera_mode.store(on != 0, std::memory_order_relaxed);
 }
 #endif

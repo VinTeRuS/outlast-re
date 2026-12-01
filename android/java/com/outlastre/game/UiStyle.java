@@ -1,4 +1,4 @@
-package com.mafia2re.game;
+package com.outlastre.game;
 
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;

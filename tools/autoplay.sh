@@ -12,12 +12,12 @@ while [ $# -gt 0 ]; do
         --install) APK=$2; shift ;;
         --timeout) TIMEOUT=$2; shift ;;
         --keep) KEEP=1 ;;
-        --set) SETS+=("$2"); shift ;;  # key=value written into the phone's mafia2re.ini before the start
+        --set) SETS+=("$2"); shift ;;  # key=value written into the phone's outlastre.ini before the start
         *) SCEN=$1 ;;
     esac
     shift
 done
-PKG=com.mafia2re.game
+PKG=com.outlastre.game
 D=/sdcard/Android/data/$PKG/files
 OUT=$ROOT/build/tmp/autoplay/$(date +%m%d-%H%M%S)
 mkdir -p "$OUT"
@@ -25,17 +25,17 @@ adb get-state >/dev/null || { echo "no phone"; exit 1; }
 
 [ -n "$APK" ] && { adb install -r "$APK" | tail -1 || exit 1; }
 adb shell am force-stop $PKG
-adb shell rm -f "$D/autoplay_*.ppm" "$D/shot_now" "$D/shot_now.ppm" "$D/mafia2-native.log"
+adb shell rm -f "$D/autoplay_*.ppm" "$D/shot_now" "$D/shot_now.ppm" "$D/outlast-native.log"
 adb push "$SCEN" $D/autoplay.txt >/dev/null || exit 1
 if [ ${#SETS[@]} -gt 0 ]; then
     INI=$(mktemp)
-    adb shell cat $D/mafia2re.ini > "$INI"
+    adb shell cat $D/outlastre.ini > "$INI"
     for kv in "${SETS[@]}"; do
         k=${kv%%=*}; v=${kv#*=}
         grep -v "^$k *=" "$INI" > "$INI.new"; echo "$k = $v" >> "$INI.new"; mv "$INI.new" "$INI"
     done
-    adb push "$INI" $D/mafia2re.ini >/dev/null
-    cp "$INI" "$OUT/mafia2re.ini"
+    adb push "$INI" $D/outlastre.ini >/dev/null
+    cp "$INI" "$OUT/outlastre.ini"
     rm -f "$INI"
 fi
 adb logcat -c -b crash 2>/dev/null
@@ -45,9 +45,9 @@ echo "started $(date +%T), scenario $(basename "$SCEN"), output $OUT"
 t0=$(date +%s); removed=0; result=timeout
 while [ $(( $(date +%s) - t0 )) -lt "$TIMEOUT" ]; do
     sleep 5
-    st=$(adb shell "grep -E -c 'autoplay: [0-9]+ steps' $D/mafia2-native.log 2>/dev/null")
+    st=$(adb shell "grep -E -c 'autoplay: [0-9]+ steps' $D/outlast-native.log 2>/dev/null")
     if [ "$removed" = 0 ] && [ "${st:-0}" -gt 0 ]; then adb shell rm -f $D/autoplay.txt; removed=1; fi
-    last=$(adb shell "grep -E 'autoplay: (done|step|timeout)|^crash: signal|^watchdog: no frame' $D/mafia2-native.log 2>/dev/null | tail -1")
+    last=$(adb shell "grep -E 'autoplay: (done|step|timeout)|^crash: signal|^watchdog: no frame' $D/outlast-native.log 2>/dev/null | tail -1")
     case $last in
         *"autoplay: done"*) result=done; break ;;
         *"crash: signal"*) result=crash; break ;;
@@ -67,7 +67,7 @@ done
 adb shell rm -f $D/autoplay.txt
 echo "result: $result after $(( $(date +%s) - t0 )) s"
 
-adb pull $D/mafia2-native.log "$OUT/" >/dev/null
+adb pull $D/outlast-native.log "$OUT/" >/dev/null
 for f in $(adb shell "ls $D/autoplay_*.ppm 2>/dev/null"); do adb pull "$f" "$OUT/" >/dev/null; done
 adb logcat -d -b crash > "$OUT/logcat-crash.txt" 2>/dev/null
 adb pull $D/app_process64_d3d9.log "$OUT/dxvk.log" >/dev/null 2>&1
@@ -86,7 +86,7 @@ for f in glob.glob(sys.argv[1] + '/*.ppm'):
     Image.open(f).save(f[:-4] + '.png')
 P
 rm -f "$OUT"/*.ppm
-L=$OUT/mafia2-native.log
+L=$OUT/outlast-native.log
 echo "--- steps / state"
 grep -E "autoplay: (state|timeout|shot|done|unknown)|player state|^crash: (signal|pc)" "$L" | cut -c1-160
 [ -x "$ROOT/tools/autoplay_extra.sh" ] && "$ROOT/tools/autoplay_extra.sh" "$OUT"

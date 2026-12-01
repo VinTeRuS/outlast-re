@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Mafia II native Android port by VinTeRuS. The APK contains only the port's code and open-source libraries; the game files are
-     copied by the user to /sdcard/Android/data/com.mafia2re.game/files/game or /sdcard/Mafia II (SetupActivity). -->
+     copied by the user to /sdcard/Android/data/com.outlastre.game/files/game or /sdcard/Mafia II (SetupActivity). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.mafia2re.game"
+    package="com.outlastre.game"
     android:versionCode="6"
     android:versionName="0.1.6"
     android:installLocation="auto">
@@ -36,7 +36,7 @@
         <profileable android:shell="true" />
 
         <activity
-            android:name="com.mafia2re.game.SetupActivity"
+            android:name="com.outlastre.game.SetupActivity"
             android:label="Mafia II · VinTeRuS"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
@@ -48,7 +48,7 @@
         </activity>
 
         <activity
-            android:name="com.mafia2re.game.GameActivity"
+            android:name="com.outlastre.game.GameActivity"
             android:label="Mafia II · VinTeRuS"
             android:exported="false"
             android:screenOrientation="sensorLandscape"

@@ -1,4 +1,4 @@
-package com.mafia2re.game;
+package com.outlastre.game;
 
 import android.app.Activity;
 import android.app.AlarmManager;
@@ -162,7 +162,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private boolean padConnected;
 
     private static final class Setting {
-        final String label, key;     // key: preference name; engine settings also go to mafia2re.ini
+        final String label, key;     // key: preference name; engine settings also go to outlastre.ini
         final String[] names;
         final int[] values;
         final boolean engine;        // read by the engine at start: needs a restart
@@ -211,7 +211,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Экран", "screen_fill", new String[] {"16:9", "Растянуть"}, new int[] {0, 1}, true),
         new Setting("Ткань", "cloth_iterations", new String[] {"Авто", "Высокая", "Средняя", "Низкая"}, new int[] {-1, 0, 3, 2}, true),
         new Setting("Захват мыши", "mouse_capture", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, false),
-        // GameActivity.vulkan11Only reads it from mafia2re.ini at start (0 auto, 19 = DXVK 1.9.2, 2 = DXVK 2.x)
+        // GameActivity.vulkan11Only reads it from outlastre.ini at start (0 auto, 19 = DXVK 1.9.2, 2 = DXVK 2.x)
         new Setting("Рендер", "dxvk_version", new String[] {"Авто", "Для старых GPU", "Стандартный"}, new int[] {0, 19, 2}, true),
         // not stored: shows and changes the user's driver file (GameActivity.customDriver / pickDriver)
         new Setting("GPU-драйвер", "gpu_driver", new String[] {"Встроенный", "Свой"}, new int[] {0, 1}, false),
@@ -645,7 +645,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
 
     private float moveRestX, moveRestY;  // SDL takes whole pixels: carry the fractions
 
-    // Where camera motion came from, summed per second into logcat (tag mafia2re): finger drags vs the gyro (#34 #52)
+    // Where camera motion came from, summed per second into logcat (tag outlastre): finger drags vs the gyro (#34 #52)
     private float srcDragY, srcGyroY, srcDragX, srcGyroX;
     private long srcSince;
 
@@ -653,7 +653,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         if (gyro) { srcGyroX += dx; srcGyroY += dy; } else { srcDragX += dx; srcDragY += dy; }
         long now = android.os.SystemClock.uptimeMillis();
         if (now - srcSince < 1000) return;
-        android.util.Log.i("mafia2re", String.format(java.util.Locale.ROOT,
+        android.util.Log.i("outlastre", String.format(java.util.Locale.ROOT,
                 "camera in 1 s: drag %.0f,%.0f gyro %.0f,%.0f (gyro mode %d, aiming %b)", srcDragX, srcDragY, srcGyroX,
                 srcGyroY, gyroMode, aiming()));
         srcDragX = srcDragY = srcGyroX = srcGyroY = 0;
@@ -1059,11 +1059,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         }
     }
 
-    /** Rewrites the engine keys in mafia2re.ini (next to game/), keeping every other line. */
+    /** Rewrites the engine keys in outlastre.ini (next to game/), keeping every other line. */
     private void writeEngineSettings() {
         File dir = getContext().getExternalFilesDir(null);
         if (dir == null) return;
-        File ini = new File(dir, "mafia2re.ini");
+        File ini = new File(dir, "outlastre.ini");
         StringBuilder out = new StringBuilder();
         try {
             if (ini.exists()) {

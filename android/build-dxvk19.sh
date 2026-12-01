@@ -2,14 +2,14 @@
 # DXVK 1.9.2 for GPUs whose driver only has Vulkan 1.1 (older Mali, PowerVR): DXVK 2.x needs Vulkan 1.3, so the APK
 # also carries dxvk-native 1.9.2 (Joshua Ashton's native fork) with android/patches/dxvk19-native-android.patch
 # (arm64, Android surface, optional GPU features) as libdxvk_d3d9_19.so; GameActivity picks it at run time.
-#   android/build-dxvk19.sh  -> ~/mafia2-re-data/android-deps-vk11/arm64-v8a/lib/libdxvk_d3d9.so (then build-apk.sh)
+#   android/build-dxvk19.sh  -> ~/outlast-re-data/android-deps-vk11/arm64-v8a/lib/libdxvk_d3d9.so (then build-apk.sh)
 # Needs the deps from android/build-deps.sh (SDL2).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NDK=${NDK:-$HOME/Android/Sdk/ndk/28.2.13676358}
-DEPS=${DEPS_ROOT:-$HOME/mafia2-re-data/android-deps}/arm64-v8a
-VK11=${VK11_ROOT:-$HOME/mafia2-re-data/android-deps-vk11}
-SRC=${VK11_SRC:-$HOME/mafia2-re-data/dxvk19-src}
+DEPS=${DEPS_ROOT:-$HOME/outlast-re-data/android-deps}/arm64-v8a
+VK11=${VK11_ROOT:-$HOME/outlast-re-data/android-deps-vk11}
+SRC=${VK11_SRC:-$HOME/outlast-re-data/dxvk19-src}
 TAG=native-1.9.2b
 
 

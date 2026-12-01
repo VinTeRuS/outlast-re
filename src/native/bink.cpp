@@ -17,7 +17,7 @@
 
 #include "win.h"
 
-#ifdef MAFIA2RE_FFMPEG
+#ifdef OUTLASTRE_FFMPEG
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -30,7 +30,7 @@ namespace native {
 void MovieAudioPush(int track, const float* stereo, int frames, int rate);  // dsound.cpp
 void MovieAudioClear();
 
-// Open full-screen movies (not the menu backgrounds), for the touch controls (m2_script.cpp, nativeGameState).
+// Open full-screen movies (not the menu backgrounds), for the touch controls (nativeGameState).
 std::atomic<int> g_movies_open{0};
 std::atomic<int> g_menu_videos_open{0};  // the menu backgrounds: the main menu is up (autoplay wait_menu)
 
@@ -42,7 +42,7 @@ constexpr uint32_t kBinkSize = 0x200;
 constexpr uint32_t kOffHost = 0x1fc;
 
 struct Bink {
-#ifdef MAFIA2RE_FFMPEG
+#ifdef OUTLASTRE_FFMPEG
     AVFormatContext* fmt = nullptr;
     AVCodecContext* vdec = nullptr;
     AVFrame* frame = nullptr;
@@ -52,6 +52,8 @@ struct Bink {
     AVCodecContext* adec[4] = {};
     int astream[4] = {-1, -1, -1, -1};
     AVFrame* aframe = nullptr;
+    AVIOContext* avio = nullptr;  // a movie the game already read into memory (UE3: BinkOpen on the file's bytes)
+    uint32_t mem = 0, mem_size = 0, mem_pos = 0;
 #endif
     uint32_t guest = 0, width = 0, height = 0, frames = 0;
     uint32_t fb_guest = 0;          // BINKFRAMEBUFFERS registered by the game
@@ -76,7 +78,7 @@ Bink* Find(uint32_t guest) {
 
 uint32_t Align16(uint32_t v) { return (v + 15) & ~15u; }
 
-#ifdef MAFIA2RE_FFMPEG
+#ifdef OUTLASTRE_FFMPEG
 // The audio packet in b->pkt, if it belongs to a played track: decoded and queued (mono goes to both sides).
 void DecodeAudio(Bink* b) {
     for (int t = 0; t < 4; ++t) {
@@ -138,16 +140,46 @@ std::string ResolveBink(const char* name) {
     return path;
 }
 
+#ifdef OUTLASTRE_FFMPEG
+int MemRead(void* opaque, uint8_t* buf, int n) {
+    auto* b = static_cast<Bink*>(opaque);
+    n = int(std::min<uint32_t>(uint32_t(n), b->mem_size - b->mem_pos));
+    if (n <= 0) return AVERROR_EOF;
+    memcpy(buf, Ptr<uint8_t>(b->mem + b->mem_pos), size_t(n));
+    b->mem_pos += uint32_t(n);
+    return n;
+}
+int64_t MemSeek(void* opaque, int64_t off, int whence) {
+    auto* b = static_cast<Bink*>(opaque);
+    if (whence == AVSEEK_SIZE) return b->mem_size;
+    int64_t p = (whence & ~AVSEEK_FORCE) == SEEK_CUR ? b->mem_pos + off : (whence & ~AVSEEK_FORCE) == SEEK_END ? b->mem_size + off : off;
+    if (p < 0 || p > b->mem_size) return -1;
+    b->mem_pos = uint32_t(p);
+    return p;
+}
+#endif
+
 void k_BinkOpen(Ctx* c) {  // HBINK BinkOpen(const char* name, u32 flags)
-    std::string path = ResolveBink(Str(Arg(c, 0)));
+    // UE3 passes the movie's bytes (BINKFROMMEMORY): they start with the Bink signature, the size is at +4
+    const uint32_t name = Arg(c, 0);
+    const bool in_memory = R8(name) == 'B' && R8(name + 1) == 'I' && R8(name + 2) == 'K';
+    std::string path = in_memory ? "<memory>" : ResolveBink(Str(name));
     uint32_t flags = Arg(c, 1);
-#ifdef MAFIA2RE_FFMPEG
-    if (getenv("MAFIA2RE_NO_VIDEO")) {  // test what a build without FFmpeg does
+#ifdef OUTLASTRE_FFMPEG
+    if (getenv("OUTLASTRE_NO_VIDEO")) {  // test what a build without FFmpeg does
         Return(c, 0, 2);
         return;
     }
     auto* b = new Bink();
-    if (avformat_open_input(&b->fmt, path.c_str(), nullptr, nullptr) < 0 || avformat_find_stream_info(b->fmt, nullptr) < 0) {
+    if (in_memory) {
+        b->mem = name;
+        b->mem_size = R32(name + 4) + 8;
+        b->avio = avio_alloc_context(static_cast<unsigned char*>(av_malloc(1 << 16)), 1 << 16, 0, b, MemRead, nullptr, MemSeek);
+        b->fmt = avformat_alloc_context();
+        b->fmt->pb = b->avio;
+    }
+    if (avformat_open_input(&b->fmt, in_memory ? nullptr : path.c_str(), nullptr, nullptr) < 0 ||
+        avformat_find_stream_info(b->fmt, nullptr) < 0) {
         Log("BinkOpen(%s): cannot open", path.c_str());
         if (b->fmt) avformat_close_input(&b->fmt);
         delete b;
@@ -256,7 +288,7 @@ void k_BinkClose(Ctx* c) {
     if (b) {
         if (b->movie) --g_movies_open;
         else --g_menu_videos_open;
-#ifdef MAFIA2RE_FFMPEG
+#ifdef OUTLASTRE_FFMPEG
         av_frame_free(&b->frame);
         av_packet_free(&b->pkt);
         avcodec_free_context(&b->vdec);
@@ -264,6 +296,7 @@ void k_BinkClose(Ctx* c) {
         av_frame_free(&b->aframe);
         MovieAudioClear();
         avformat_close_input(&b->fmt);
+        if (b->avio) av_freep(&b->avio->buffer), avio_context_free(&b->avio);
 #endif
         HeapFree(g);
         delete b;
@@ -301,7 +334,7 @@ void k_BinkDoFrame(Ctx* c) {
         b->started = true;
         b->start = std::chrono::steady_clock::now();
     }
-#ifdef MAFIA2RE_FFMPEG
+#ifdef OUTLASTRE_FFMPEG
     if (b && b->fb_guest && !b->eof) {
         if (!DecodeNext(b)) {
             b->eof = true;
@@ -375,6 +408,11 @@ void k_BinkSetSoundTrack(Ctx* c) {  // void BinkSetSoundTrack(u32 total_tracks, 
 }
 void k_One3(Ctx* c) { Return(c, 1, 3); }
 void k_Zero1(Ctx* c) { Return(c, 0, 1); }
+void k_Zero3(Ctx* c) { Return(c, 0, 3); }
+void k_Zero5(Ctx* c) { Return(c, 0, 5); }
+void k_GetError(Ctx* c) { static const uint32_t s = GuestStrdup(""); Return(c, s); }
+// BinkOpenXAudio2 hands back the sound system "open" function for BinkSetSoundSystem: any non-null value
+void k_OpenXAudio2(Ctx* c) { Return(c, 1, 1); }
 void k_Zero2(Ctx* c) { Return(c, 0, 2); }
 
 const ImportDef kBink[] = {
@@ -390,7 +428,10 @@ const ImportDef kBink[] = {
     {"binkw32.dll", "_BinkSetVolume@12", k_One3},
     {"binkw32.dll", "_BinkSetSoundTrack@8", k_BinkSetSoundTrack},
     {"binkw32.dll", "_BinkGetTrackID@8", k_Zero2},
-    {"binkw32.dll", "_BinkOpenDirectSound@4", k_Zero1},
+    {"binkw32.dll", "_BinkOpenDirectSound@4", k_Zero1}, {"binkw32.dll", "_BinkOpenXAudio2@4", k_OpenXAudio2},
+    {"binkw32.dll", "_BinkGetError@0", k_GetError}, {"binkw32.dll", "_BinkGetRects@8", k_Zero2},
+    {"binkw32.dll", "_BinkGetKeyFrame@12", k_Zero3}, {"binkw32.dll", "_BinkGetRealtime@12", k_Zero3},
+    {"binkw32.dll", "_BinkGoto@12", k_Zero3}, {"binkw32.dll", "_BinkSetSpeakerVolumes@20", k_Zero5},
     {"binkw32.dll", "_BinkSetSoundSystem@8", k_One2},
     {"binkw32.dll", "_BinkSetIO@4", k_One1},
     {"binkw32.dll", "_BinkSetIOSize@4", k_One1},

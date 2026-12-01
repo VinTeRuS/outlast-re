@@ -25,7 +25,7 @@ void w_timeEndPeriod(Ctx* c) { Return(c, 0, 1); }
 // ---- steam_api: what GOG's replacement steam_api.dll does: SteamAPI_Init succeeds and SteamApps() is a static
 // ISteamApps whose answers come from no Steam client at all (owned, DLC installed, not low violence). The game quits
 // right after a failed SteamAPI_Init. Methods are thiscall; their slots are import thunks of made-up names. ----
-void s_SteamAPI_Init(Ctx* c) { Return(c, 1); }
+void s_SteamAPI_Init(Ctx* c) { Return(c, 0); }  // no Steam client: UE3 falls back to its offline subsystem
 void s_SteamAPI_Shutdown(Ctx* c) { Return(c, 0); }
 void a_True0(Ctx* c) { Return(c, 1); }
 void a_False0(Ctx* c) { Return(c, 0); }

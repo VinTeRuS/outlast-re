@@ -1,4 +1,4 @@
-package com.mafia2re.game;
+package com.outlastre.game;
 
 import android.content.Context;
 import android.view.SurfaceHolder;

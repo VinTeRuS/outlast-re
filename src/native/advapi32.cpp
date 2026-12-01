@@ -46,15 +46,15 @@ void Seed() {
     auto sz = [](const char* s) { return Value{1, std::string(s) + '\0'}; };
     auto dw = [](uint32_t v) { return Value{4, std::string(reinterpret_cast<const char*>(&v), 4)}; };
     // What the GOG installer writes (32-bit view), with the game root at kGuestGameDir. The language follows the
-    // install; mafia2re.ini `locale = en-us` switches it.
+    // install; outlastre.ini `locale = en-us` switches it.
     static const std::string locale = Setting("locale", "ru-ru");
     auto& k = g_keys["hklm\\software\\electronic arts\\spore"];
-    k["appdir"] = sz("Mafia II");
+    k["appdir"] = sz("Outlast");
     k["datadir"] = sz("C:\\Game\\Data");
     k["installcompleted"] = dw(1);
     k["installloc"] = sz("C:\\Game");
     k["locale"] = sz(locale.c_str());
-    k["playerdir"] = sz("Mafia II");
+    k["playerdir"] = sz("Outlast");
     k["reindexyesorno"] = dw(0);
     g_keys["hklm\\software\\ageia technologies"]["physxcore path"] = sz("C:\\Game\\physx");
     auto& ep1 = g_keys["hklm\\software\\electronic arts\\spore_ep1"];

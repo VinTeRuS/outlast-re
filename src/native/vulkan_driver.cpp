@@ -6,7 +6,7 @@
 // Setting vulkan_driver: auto (default) | system | turnip.
 #include "guest.h"
 
-#if defined(__ANDROID__) && defined(MAFIA2RE_ADRENOTOOLS)
+#if defined(__ANDROID__) && defined(OUTLASTRE_ADRENOTOOLS)
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -28,7 +28,7 @@
 
 // libadrenotools is built for API 29, where libc exports android_get_device_api_level; libmain targets API 26,
 // whose headers only have an inline version, so the Makefile points the symbol here (--defsym).
-extern "C" int mafia2re_device_api_level() {
+extern "C" int outlastre_device_api_level() {
     char value[PROP_VALUE_MAX] = {};
     __system_property_get("ro.build.version.sdk", value);
     return atoi(value);
@@ -106,8 +106,8 @@ void LogSystemExtensions() {
     if (destroy) destroy(instance, nullptr);
 }
 
-// GameActivity loads DXVK 1.9.2 instead of 2.x (MAFIA2RE_DXVK19=1) where the system driver has only Vulkan 1.1/1.2.
-bool Dxvk19() { return getenv("MAFIA2RE_DXVK19") != nullptr; }
+// GameActivity loads DXVK 1.9.2 instead of 2.x (OUTLASTRE_DXVK19=1) where the system driver has only Vulkan 1.1/1.2.
+bool Dxvk19() { return getenv("OUTLASTRE_DXVK19") != nullptr; }
 // A DXVK 1.9.2 run that has not reached frame 300 yet: a crash before that turns the automatic choice off for good
 // (dxvk19_failed), so an old Mali that cannot run it is not locked out of the game, which only shows DXVK 2's menu.
 bool g_dxvk19_pending = false;
@@ -122,7 +122,7 @@ void LogSystemDevice() {
     if (!device.empty() && api < (Dxvk19() ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3)) {
         LogSystemExtensions();
         const bool adreno = access("/dev/kgsl-3d0", F_OK) == 0;
-        const bool custom = getenv("MAFIA2RE_CUSTOM_DRIVER") != nullptr;
+        const bool custom = getenv("OUTLASTRE_CUSTOM_DRIVER") != nullptr;
         char msg[512];
         snprintf(msg, sizeof(msg),
                  "The GPU driver of this phone (%s) supports Vulkan %u.%u, and the game needs Vulkan %s. %s",
@@ -138,7 +138,7 @@ void LogSystemDevice() {
 // checks that the device really is Turnip: if Turnip itself fails to load, the adrenotools hook quietly falls back
 // to the system driver, and a second copy of that driver in the process must not be used.
 // Why the test failed: an app may read its own logcat, so the test process's lines (bionic's abort message,
-// Mesa's and adrenotools' logs) go to mafia2-native.log, where the reports come from.
+// Mesa's and adrenotools' logs) go to outlast-native.log, where the reports come from.
 void LogChildLogcat(pid_t pid) {
     char cmd[96];
     snprintf(cmd, sizeof(cmd), "logcat -d -b main,crash -v tag --pid=%d 2>/dev/null", int(pid));
@@ -273,7 +273,7 @@ void VulkanDriverCrashed() {
     if (!g_turnip_pending) return;
     int fd = open(kFailed, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;
-    static const char reason[] = "\nthe game crashed during startup on Turnip (see mafia2-native.prev.log)\n";
+    static const char reason[] = "\nthe game crashed during startup on Turnip (see outlast-native.prev.log)\n";
     (void)!write(fd, kBuild, strlen(kBuild));
     (void)!write(fd, reason, sizeof(reason) - 1);
     close(fd);
@@ -283,7 +283,7 @@ void SelectVulkanDriver() {
     const std::string mode = Setting("vulkan_driver", "auto");
     const bool adreno = access("/dev/kgsl-3d0", F_OK) == 0;  // Qualcomm's GPU kernel driver
     // The user's driver from the launcher (Turnip, or PanVK on a Mali) is tried on any GPU; the bundled Turnip only on Adreno.
-    const char* custom = getenv("MAFIA2RE_CUSTOM_DRIVER");
+    const char* custom = getenv("OUTLASTRE_CUSTOM_DRIVER");
     if (custom && access(custom, R_OK) != 0) custom = nullptr;
     if (mode == "system" || (mode == "auto" && !adreno && !custom)) {
         LogSystemDevice();
@@ -312,7 +312,7 @@ void SelectVulkanDriver() {
     // patches in Mesa 26.3); GMEM rendering is reported broken on both in community Turnip builds, so they draw in
     // system memory (slower, but correct).
     // All Adreno 8xx: Mesa 26.2/26.3's GMEM path on them is young (reports of broken graphics on an Adreno 830).
-    // turnip_debug in mafia2re.ini, on any Adreno: 0 = none (8xx: GMEM again, faster; fine on an Adreno 840, #8);
+    // turnip_debug in outlastre.ini, on any Adreno: 0 = none (8xx: GMEM again, faster; fine on an Adreno 840, #8);
     // noubwc = no compression (screen recordings and screenshots of Turnip's frames showed garbage, #31; costs GPU).
     const bool a8xx = model.rfind("Adreno8", 0) == 0;
     // 8xx noubwc: full-screen noise on an Adreno 830. Adreno 840 renders fine in GMEM (#8) and sysmem cost it ~30%
@@ -323,14 +323,14 @@ void SelectVulkanDriver() {
     if (getenv("TU_DEBUG")) Log("vulkan: %s: Turnip with TU_DEBUG=%s", model.c_str(), getenv("TU_DEBUG"));
     // Adreno 7xx: black bars/lines in the picture and flicker in screen recordings (Adreno 740: #31 #45; the Spore
     // port on an S23 Ultra): Turnip's UBWC flag hint fixes that, as on the Windows emulators. turnip_features in
-    // mafia2re.ini sets FD_DEV_FEATURES ("0" = none).
+    // outlastre.ini sets FD_DEV_FEATURES ("0" = none).
     const bool a7xx = model.rfind("Adreno7", 0) == 0;
     const std::string fd = Setting("turnip_features", a7xx ? "enable_tp_ubwc_flag_hint=1" : "");
     if (!fd.empty() && fd != "0") {
         setenv("FD_DEV_FEATURES", fd.c_str(), 0);
         Log("vulkan: %s: Turnip with FD_DEV_FEATURES=%s", model.c_str(), getenv("FD_DEV_FEATURES"));
     }
-    const char* libdir = getenv("MAFIA2RE_NATIVE_LIB_DIR");  // set by GameActivity: the APK's extracted libraries
+    const char* libdir = getenv("OUTLASTRE_NATIVE_LIB_DIR");  // set by GameActivity: the APK's extracted libraries
     if (!libdir) {
         LogSystemDevice();
         return;

@@ -179,8 +179,8 @@ void SetPaintPending(uint32_t hwnd, bool pending) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_paint_pending[hwnd ? hwnd : kMainWindow] = pending;
 }
-// MAFIA2RE_TRACE_MESSAGES=1: a histogram of dispatched messages every 5000 dispatches, and the PeekMessage calls.
-const bool g_trace_messages = getenv("MAFIA2RE_TRACE_MESSAGES") != nullptr;
+// OUTLASTRE_TRACE_MESSAGES=1: a histogram of dispatched messages every 5000 dispatches, and the PeekMessage calls.
+const bool g_trace_messages = getenv("OUTLASTRE_TRACE_MESSAGES") != nullptr;
 std::map<uint32_t, uint32_t> g_msg_counts;
 uint64_t g_peeks = 0, g_peek_hits = 0;
 std::map<uint32_t, uint32_t> g_window_parent;
@@ -205,14 +205,14 @@ void Post(uint32_t hwnd, uint32_t msg, uint32_t wparam, uint32_t lparam) {
     g_queue.push_back({hwnd, msg, wparam, lparam});
 }
 
-// ignore_focus = 1 (MAFIA2RE_IGNORE_FOCUS): the game never hears that its window lost focus, so it keeps running in
+// ignore_focus = 1 (OUTLASTRE_IGNORE_FOCUS): the game never hears that its window lost focus, so it keeps running in
 // the background (tests on a desktop that is in use; Battlefront II pauses while inactive).
 bool IgnoreFocus() {
     static const bool ignore = SettingInt("ignore_focus", 0) != 0;
     return ignore;
 }
 
-// MAFIA2RE_INPUT="<frame>:<SDL key name>,<frame>:click:<x>,<y>,...": scripted input for tests. A key is held for 5
+// OUTLASTRE_INPUT="<frame>:<SDL key name>,<frame>:click:<x>,<y>,...": scripted input for tests. A key is held for 5
 // frames; a click goes to client coordinates (left button down and up on consecutive frames).
 struct Scripted {
     uint64_t frame;
@@ -221,7 +221,7 @@ struct Scripted {
 };
 std::vector<Scripted> LoadScript() {
     std::vector<Scripted> out;
-    const char* spec = getenv("MAFIA2RE_INPUT");
+    const char* spec = getenv("OUTLASTRE_INPUT");
     if (!spec) return out;
     std::string all(spec);
     size_t pos = 0;

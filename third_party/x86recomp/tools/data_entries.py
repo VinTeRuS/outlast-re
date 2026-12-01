@@ -8,8 +8,10 @@ incremental-linking table, whose target is added too). False positives only cost
 calls them."""
 import bisect
 import os
+import struct
 import sys
 
+import capstone
 import pefile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -30,6 +32,7 @@ def main():
         o = base + x.VirtualAddress - lo
         code[o:o + len(d)] = d
     code = bytes(code)
+    cs = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     starts, ends = [], {}
     with open(recomp.FUNCTIONS_CSV) as f:
         next(f)
@@ -67,7 +70,9 @@ def main():
         step = 1 if s in code_secs else 4  # immediates in code are unaligned
         for o in range(0, len(data) - 3, step):
             v = int.from_bytes(data[o:o + 4], "little")
-            if lo <= v < hi and v not in ends and not inside(v):
+            # right after a ret/ret N counts even inside a Ghidra body: Ghidra glues such functions to the previous one
+            after_ret = lo + 3 <= v < hi and (code[v - lo - 1] == 0xC3 or code[v - lo - 3] == 0xC2)
+            if lo <= v < hi and v not in ends and (not inside(v) or after_ret):
                 if looks_like_start(v):
                     found.add(v)
                 elif s not in code_secs and code[v - lo] not in (0xCC, 0x00):
@@ -75,6 +80,13 @@ def main():
                     prev = int.from_bytes(data[o - 4:o], "little") if o >= 4 else 0
                     nxt = int.from_bytes(data[o + 4:o + 8], "little")
                     if lo <= prev < hi or lo <= nxt < hi:
+                        found.add(v)
+                elif o % 4 == 0 and code[v - lo] not in (0xCC, 0x00):
+                    # system DLLs (msvcr100) keep their initializer tables in .text: an aligned run of three or more
+                    # code pointers counts there too
+                    ptr = [0 <= k <= len(data) - 4 and lo <= int.from_bytes(data[k:k + 4], "little") < hi
+                           for k in range(o - 8, o + 12, 4)]  # slots o-8 .. o+8; ptr[2] is v itself
+                    if (ptr[0] and ptr[1]) or (ptr[1] and ptr[3]) or (ptr[3] and ptr[4]):
                         found.add(v)
     # Functions Ghidra merged into the body of the previous one: MSVC pads between functions with int3 and starts the
     # next one 16-byte aligned; int3 never occurs inside a function body.
@@ -87,6 +99,48 @@ def main():
             found.add(v)
             merged += 1
     print(f"{merged} starts inside Ghidra function bodies (merged functions)")
+
+    # MSVC C++ EH (docs/exceptions.md): the CRT calls catch and unwind funclets by address from the FuncInfo tables,
+    # and jumps to each catch's continuation (the `mov eax, imm32` before its ret) in the middle of the parent.
+    def rd(va, n=1):
+        try:
+            return struct.unpack(f"<{n}I", pe.get_data(va - base, 4 * n))
+        except Exception:
+            return None
+
+    funclets, conts = set(), set()
+    for s in pe.sections:
+        data = s.get_data()
+        for o in range(0, len(data) - 35, 4):
+            magic = int.from_bytes(data[o:o + 4], "little")
+            if not 0x19930520 <= magic <= 0x19930522:
+                continue
+            fi = struct.unpack("<9I", data[o:o + 36])
+            _, nstates, umap, ntry, tmap = fi[:5]
+            if nstates > 0x400 or ntry > 0x100 or (nstates and not rd(umap)) or (ntry and not rd(tmap)):
+                continue
+            for k in range(nstates):
+                action = (rd(umap + 8 * k, 2) or (0, 0))[1]
+                if lo <= action < hi:
+                    funclets.add(action)
+            for k in range(ntry):
+                _, _, _, nc, harr = rd(tmap + 20 * k, 5) or (0,) * 5
+                for j in range(nc if nc < 64 else 0):
+                    h = rd(harr + 16 * j + 12)
+                    if h and lo <= h[0] < hi:
+                        funclets.add(h[0])
+                        # linear sweep of the catch funclet: every `mov eax, imm32; ret` exit
+                        a, prev = h[0], None
+                        for ins in cs.disasm(code[a - lo:a - lo + 600], a):
+                            if ins.mnemonic == "ret":
+                                if prev is None or prev.mnemonic != "mov" or not prev.op_str.startswith("eax, 0x"):
+                                    break
+                                conts.add(int(prev.op_str.split(", ")[1], 16))
+                            prev = ins
+    for v in funclets | conts:
+        if lo <= v < hi and v not in ends:
+            found.add(v)
+    print(f"{len(funclets)} EH funclets, {len(conts)} catch continuations")
 
     # Thunk targets: the real function, often never referenced by anything else.
     for v in list(found) + starts:

@@ -175,12 +175,12 @@ void StartProfiler() {
     Dl_info info;
     if (dladdr(reinterpret_cast<void*>(&StartProfiler), &info) && info.dli_fbase)
         g_base = reinterpret_cast<uintptr_t>(info.dli_fbase);
-    g_end = 0;  // the last mapping of the game module (libmain.so on Android, mafia2-native on the PC)
+    g_end = 0;  // the last mapping of the game module (libmain.so on Android, outlast-native on the PC)
     if (FILE* f = fopen("/proc/self/maps", "r")) {  // the last mapping of libmain.so
         char line[512];
         while (fgets(line, sizeof line, f)) {
             unsigned long lo, hi;
-            if ((strstr(line, "libmain") || strstr(line, "mafia2-native")) && sscanf(line, "%lx-%lx", &lo, &hi) == 2 && lo >= g_base) g_end = hi;
+            if ((strstr(line, "libmain") || strstr(line, "outlast-native")) && sscanf(line, "%lx-%lx", &lo, &hi) == 2 && lo >= g_base) g_end = hi;
         }
         fclose(f);
     }

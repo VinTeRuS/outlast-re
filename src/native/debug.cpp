@@ -1,4 +1,4 @@
-// Live debug console (MAFIA2RE_DBG=<prefix>): a thread reads commands from the FIFO <prefix>.cmd and appends the answers to
+// Live debug console (OUTLASTRE_DBG=<prefix>): a thread reads commands from the FIFO <prefix>.cmd and appends the answers to
 // <prefix>.out, each answer closed by a line "<<done>>". tools/dbg.sh wraps this. It lets a running game be inspected
 // and driven (guest memory, the Lua call stack and tables, keys, clicks, screenshots) without restarting it or gdb.
 #include <arpa/inet.h>
@@ -24,7 +24,7 @@
 namespace native {
 extern std::atomic<uint64_t> g_frames;  // d3d9.cpp
 extern std::atomic<float> g_fps;       // main.cpp
-int GameStateBits();                    // m2_script.cpp
+int GameStateBits();                    // game_imports.cpp
 
 void InjectKey(SDL_Scancode sc, bool down);
 void DebugClick(int x, int y);
@@ -232,7 +232,7 @@ void Run(const std::string& line) {
         for (int i = 0; i < 100 && access("shot_now.ppm", F_OK) != 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         fprintf(g_out, "%s\n", access("shot_now.ppm", F_OK) == 0 ? "shot_now.ppm written" : "no screenshot");
-    } else if (cmd == "trace") {  // trace MS: every import/D3D call for MS milliseconds goes to mafia2-native.log
+    } else if (cmd == "trace") {  // trace MS: every import/D3D call for MS milliseconds goes to outlast-native.log
         int ms = 100;
         in >> ms;
         g_trace_until_ns = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()) + uint64_t(ms) * 1000000ull;
@@ -278,7 +278,7 @@ void Run(const std::string& line) {
             while (fgets(l, sizeof l, f)) if (!strncmp(l, "VmRSS", 5) || !strncmp(l, "VmSize", 6)) fputs(l, g_out);
             fclose(f);
         }
-    } else if (cmd == "mouse") {  // mouse X Y [click]: the engine's cursor to client coordinates (needs MAFIA2RE_MOUSE_STEP)
+    } else if (cmd == "mouse") {  // mouse X Y [click]: the engine's cursor to client coordinates (needs OUTLASTRE_MOUSE_STEP)
         int x = 0, y = 0;
         std::string how;
         in >> std::dec >> x >> y >> how;
@@ -332,11 +332,11 @@ void Run(const std::string& line) {
         fprintf(g_out, "frame %llu, %.1f fps, state %d (player %d, vehicle %d, movie %d, menu video %d), %ld MiB resident\n",
                 (unsigned long long)g_frames.load(), double(g_fps.load()), s, s & 1, (s >> 1) & 1, (s >> 2) & 1, (s >> 4) & 1,
                 resident * (sysconf(_SC_PAGESIZE) / 1024) / 1024);
-    } else if (cmd == "logtail") {  // logtail [N]: the last N lines of mafia2-native.log
+    } else if (cmd == "logtail") {  // logtail [N]: the last N lines of outlast-native.log
         int n = 40;
         in >> n;
         std::vector<std::string> lines;
-        if (FILE* f = fopen("mafia2-native.log", "r")) {
+        if (FILE* f = fopen("outlast-native.log", "r")) {
             char b[2048];
             while (fgets(b, sizeof b, f)) {
                 lines.emplace_back(b);
@@ -419,13 +419,13 @@ void TcpLoop(int port) {
 std::string DebugLuaArgs() { return DebugLuaArgsImpl(); }
 
 void StartDebugConsole() {
-    if (const char* fl = getenv("MAFIA2RE_FNLOG")) {  // hex guest function addresses: every call goes to fnlog.txt
+    if (const char* fl = getenv("OUTLASTRE_FNLOG")) {  // hex guest function addresses: every call goes to fnlog.txt
         std::istringstream in(fl);
         uint32_t a;
         while (in >> std::hex >> a) TraceLog(a);
     }
     if (int port = SettingInt("dbg_port", 0)) std::thread(TcpLoop, port).detach();
-    const char* p = getenv("MAFIA2RE_DBG");
+    const char* p = getenv("OUTLASTRE_DBG");
     if (!p || !*p) return;
     std::thread(Loop, std::string(p)).detach();
     Log("debug console on %s.cmd / %s.out", p, p);

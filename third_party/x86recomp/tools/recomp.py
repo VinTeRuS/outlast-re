@@ -13,6 +13,7 @@ Usage:
 import argparse
 import collections
 import os
+import struct
 import sys
 
 import capstone
@@ -175,6 +176,7 @@ def flag_sets(ins):
 
 
 EXTRA_ENTRIES = set()  # filled by load_functions
+EH_PROLOGS = set()  # CRT __EH_prolog* helpers (they install the caller's registration)
 THUNKS = set()  # thunk entries (functions.csv), filled by load_functions
 
 
@@ -227,6 +229,8 @@ def load_functions():
             va = int(p[0], 16) - ORIG_BASE + BASE
             starts.append(va)
             sizes[va] = int(p[1])
+            if len(p) > 4 and re.match(r"_+EH_prolog", p[4]):
+                EH_PROLOGS.add(va)
             if p[2] != "false":
                 # Ghidra's "thunks" include this-adjusting stubs (mov ecx, [..]; add ecx, n; jmp f): compiled like
                 # any function, but left native by the in-process bridge (EXTRA_ENTRIES are not patched).
@@ -724,6 +728,9 @@ def vector_state(body):
 
 
 def localize(line, x87=False):
+    head, mark, tail = line.partition("/*EHLAND*/")
+    if mark:
+        return localize(head, x87) + mark + tail
     if "setjmp(" in line:
         # setjmp: the context must be current when the jmp_buf is prepared; after a longjmp the locals are stale and
         # RecompSetjmpResume has restored the context, so reload from it.
@@ -777,6 +784,40 @@ class FunctionCompiler:
         self.direct_calls = set()  # recompiled functions called directly (need a prototype in the output)
         self.unknown_targets = set()  # direct call/jump targets that are no known function entry
         self.ins = self.decode()
+        self.eh_land = self.find_eh_landings()
+
+    # ---- C++ exception landings (docs/exceptions.md) ----
+    def try_blocks(self, handler):
+        """try blocks of the FuncInfo behind an MSVC handler thunk (`mov eax, FuncInfo; jmp __CxxFrameHandler3`)."""
+        try:
+            thunk = self.pe.get_data(handler - BASE, 40)  # [mov edx, [esp+8]; lea ...;] mov eax, FuncInfo; jmp
+            k = re.search(rb"\xb8(....)\xe9", thunk, re.S)
+            fi = int.from_bytes(k.group(1), "little")
+            magic, _, _, ntry = struct.unpack("<4I", self.pe.get_data(fi - BASE, 16))
+        except Exception:
+            return 0
+        return ntry if 0x19930520 <= magic <= 0x19930522 else 0
+
+    def find_eh_landings(self):
+        """Addresses right after which a registration with catch handlers is live: the `mov fs:[0], reg` of a
+        `lea reg, [..]`, or the return of a call to the CRT's __EH_prolog3 family. Only these functions can be
+        landed on by a catch (pure unwind frames never are)."""
+        found = set()
+        ins = self.ins
+        for n, i in enumerate(ins):
+            install = (i.mnemonic == "mov" and len(i.operands) == 2 and i.operands[0].type == X.X86_OP_MEM
+                       and i.operands[0].mem.segment == X.X86_REG_FS and not i.operands[0].mem.base
+                       and not i.operands[0].mem.index and not i.operands[0].mem.disp and i.operands[0].size == 4
+                       and i.operands[1].type == X.X86_OP_REG and n and ins[n - 1].mnemonic == "lea"
+                       and ins[n - 1].operands[0].reg == i.operands[1].reg)
+            prolog = i.mnemonic == "call" and i.operands[0].type == X.X86_OP_IMM and \
+                (i.operands[0].imm in EH_PROLOGS or self.follow_jmp_thunks(i.operands[0].imm) in EH_PROLOGS)
+            if install or prolog:
+                for p in ins[max(0, n - (14 if install else 4)):n]:
+                    imm = p.operands[-1] if p.operands else None  # `push handler` (inline install) or `mov eax, handler` (__EH_prolog3 pushes eax)
+                    if p.mnemonic in ("push", "mov") and imm and imm.type == X.X86_OP_IMM and self.try_blocks(imm.imm & 0xffffffff):
+                        found.add(i.address)
+        return found
 
     # ---- operands ----
     def reg_get(self, name):
@@ -903,6 +944,24 @@ class FunctionCompiler:
             elif (prev.mnemonic == "cmp" and len(ops) == 2 and ops[0].type == X.X86_OP_REG and
                   ins.reg_name(ops[0].reg) == reg and ops[1].type == X.X86_OP_IMM):
                 bound = (ops[1].imm & 0xffffffff) + 1
+                break
+            elif (prev.mnemonic == "cmp" and len(ops) == 2 and ops[0].type == X.X86_OP_REG and
+                  ins.reg_name(ops[0].reg) == reg and ops[1].type == X.X86_OP_REG):
+                # the bound in a register: `push 7; pop ecx; cmp eax, ecx` (msvcr100 _output_l) or `mov ecx, 7`
+                k = recent.index(prev)
+                limit = ins.reg_name(ops[1].reg)
+                for j in range(k - 1, max(k - 4, 0) - 1, -1):
+                    p = recent[j]
+                    if p.mnemonic == "mov" and p.operands[0].type == X.X86_OP_REG and \
+                            ins.reg_name(p.operands[0].reg) == limit and p.operands[1].type == X.X86_OP_IMM:
+                        bound = (p.operands[1].imm & 0xffffffff) + 1
+                    elif p.mnemonic == "pop" and p.operands[0].type == X.X86_OP_REG and \
+                            ins.reg_name(p.operands[0].reg) == limit and j > 0 and recent[j - 1].mnemonic == "push" \
+                            and recent[j - 1].operands[0].type == X.X86_OP_IMM:
+                        bound = (recent[j - 1].operands[0].imm & 0xffffffff) + 1
+                    else:
+                        continue
+                    break
                 break
         if bound is not None and bound <= 4096:
             if byte_index is not None:
@@ -2042,6 +2101,9 @@ class FunctionCompiler:
                 line = self.emit(i)
                 if LOCALIZE and i.address in self.call_flags:
                     line += " RFLAGSRELOAD;"
+                if i.address in self.eh_land:  # raw tail: localize() leaves it alone, the host frame just returns after landing
+                    line += (" /*EHLAND*/ { uint32_t en = R32((uint32_t)(c->fs_base)); "
+                             "if (setjmp(*RecompEhPrepare(c, en))) { RecompEhLand(c, en); return; } }")
             except Unsupported as e:
                 self.unsupported[str(e)] += 1
                 line = f'RecompUnimplemented(c, 0x{i.address:08x}u, "{i.mnemonic} {i.op_str}"); return;'
@@ -2084,7 +2146,10 @@ class FunctionCompiler:
         # Branch targets that were never decoded (int3 or undecodable): traps.
         for t in sorted(labels - decoded):
             out.append(f"L_{t:08x}:;")
-            out.append(f'    RecompUnimplemented(c, 0x{t:08x}u, "branch into undecoded bytes"); return;')
+            if self.inside(t):
+                out.append(f'    RecompUnimplemented(c, 0x{t:08x}u, "branch into undecoded bytes"); return;')
+            else:  # a jump-table case Ghidra put in another function (split switch): continue there
+                out.append("    " + self.jump_to(t))
         if not self.ins:
             out.append(f'    RecompUnimplemented(c, 0x{self.va:08x}u, "no decodable instruction"); return;')
         if LOCALIZE:

@@ -2,6 +2,7 @@
 // Host services for the recompiled code (runtime.h) in the native host: dispatch of computed calls, imports,
 // setjmp/longjmp, cpuid, traps.
 #include <csetjmp>
+#include <unordered_map>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -18,22 +19,10 @@ extern const struct RecompTableEntry {
     RecompFn fn;
 } g_recomp_table[];
 extern const uint32_t g_recomp_count;
-extern const struct RecompTableEntry g_recomp_table_physxcore[] __attribute__((weak));
-extern const uint32_t g_recomp_count_physxcore __attribute__((weak));
-extern const struct RecompTableEntry g_recomp_table_nxcooking[] __attribute__((weak));
-extern const uint32_t g_recomp_count_nxcooking __attribute__((weak));
-extern const struct RecompTableEntry g_recomp_table_apex_release[] __attribute__((weak));
-extern const uint32_t g_recomp_count_apex_release __attribute__((weak));
-extern const struct RecompTableEntry g_recomp_table_apex_clothing[] __attribute__((weak));
-extern const uint32_t g_recomp_count_apex_clothing __attribute__((weak));
-extern const struct RecompTableEntry g_recomp_table_apex_destructible[] __attribute__((weak));
-extern const uint32_t g_recomp_count_apex_destructible __attribute__((weak));
-extern const struct RecompTableEntry g_recomp_table_apex_emitter[] __attribute__((weak));
-extern const uint32_t g_recomp_count_apex_emitter __attribute__((weak));
-extern const struct RecompTableEntry g_recomp_table_apex_iofx[] __attribute__((weak));
-extern const uint32_t g_recomp_count_apex_iofx __attribute__((weak));
-extern const struct RecompTableEntry g_recomp_table_apex_particles[] __attribute__((weak));
-extern const uint32_t g_recomp_count_apex_particles __attribute__((weak));
+#define EXTRA_IMAGES(X) X(physxcore) X(physxcooking) X(physxloader) X(physxextensions) X(nxcharacter) X(apexframework_x86) X(apex_clothing_x86) X(apex_destructible_x86) X(libogg) X(libvorbisfile) X(libvorbis) X(msvcr100) X(msvcp100)  // tools/make_extra_configs.py, Makefile EXTRA_IMAGES
+#define EXTRA_DECL(n) extern const struct RecompTableEntry g_recomp_table_##n[] __attribute__((weak)); \
+    extern const uint32_t g_recomp_count_##n __attribute__((weak));
+EXTRA_IMAGES(EXTRA_DECL)
 
 volatile uint32_t RecompRestrictLo = 0;
 volatile uint32_t RecompRestrictHi = 0xffffffffu;
@@ -45,7 +34,7 @@ namespace native {
 
 namespace {
 
-constexpr int kHashBits = 18;
+constexpr int kHashBits = 19;  // ~190k functions (exe + extra images): load under 40%
 struct HashSlot {
     uint32_t va;
     RecompFn fn;
@@ -61,21 +50,15 @@ void BuildHash() {
         while (g_hash[h].va) h = (h + 1) & ((1u << kHashBits) - 1);
         g_hash[h] = {g_recomp_table[i].va, g_recomp_table[i].fn};
     }
-    auto add = [](const RecompTableEntry* table, uint32_t count) {  // extra images (PhysXCore, NxCooking)
+    auto add = [](const RecompTableEntry* table, uint32_t count) {  // extra images
         for (uint32_t i = 0; i < count; ++i) {
             uint32_t h = HashOf(table[i].va);
             while (g_hash[h].va) h = (h + 1) & ((1u << kHashBits) - 1);
             g_hash[h] = {table[i].va, table[i].fn};
         }
     };
-    if (&g_recomp_count_physxcore && g_recomp_table_physxcore) add(g_recomp_table_physxcore, g_recomp_count_physxcore);
-    if (&g_recomp_count_nxcooking && g_recomp_table_nxcooking) add(g_recomp_table_nxcooking, g_recomp_count_nxcooking);
-    if (&g_recomp_count_apex_release && g_recomp_table_apex_release) add(g_recomp_table_apex_release, g_recomp_count_apex_release);
-    if (&g_recomp_count_apex_clothing && g_recomp_table_apex_clothing) add(g_recomp_table_apex_clothing, g_recomp_count_apex_clothing);
-    if (&g_recomp_count_apex_destructible && g_recomp_table_apex_destructible) add(g_recomp_table_apex_destructible, g_recomp_count_apex_destructible);
-    if (&g_recomp_count_apex_emitter && g_recomp_table_apex_emitter) add(g_recomp_table_apex_emitter, g_recomp_count_apex_emitter);
-    if (&g_recomp_count_apex_iofx && g_recomp_table_apex_iofx) add(g_recomp_table_apex_iofx, g_recomp_count_apex_iofx);
-    if (&g_recomp_count_apex_particles && g_recomp_table_apex_particles) add(g_recomp_table_apex_particles, g_recomp_count_apex_particles);
+#define EXTRA_ADD(n) if (&g_recomp_count_##n && g_recomp_table_##n) add(g_recomp_table_##n, g_recomp_count_##n);
+    EXTRA_IMAGES(EXTRA_ADD)
 }
 
 }  // namespace
@@ -252,7 +235,7 @@ extern "C" void RecompDispatch(Ctx* ctx, uint32_t target) {
         Log("bad call to %08x: eax %08x ecx %08x edx %08x ebx %08x esi %08x edi %08x esp %08x", target, ctx->eax, ctx->ecx,
             ctx->edx, ctx->ebx, ctx->esi, ctx->edi, ctx->esp);
         for (uint32_t r : {ctx->eax, ctx->ecx, ctx->edx, ctx->esi}) {
-            if (r < 0x400000 || r >= 0xfff00000u) continue;  // low values are not pointers and may be unmapped
+            if (r < 0x400000 || r >= 0x80000000u) continue;  // not pointers (0xcccccccc fill) and may be unmapped
             Log("  [%08x]: %08x %08x %08x %08x %08x %08x", r, R32(r), R32(r + 4), R32(r + 8), R32(r + 12), R32(r + 16),
                 R32(r + 20));
         }
@@ -358,6 +341,38 @@ extern "C" void RecompLongjmp(Ctx* ctx, uint32_t guest_buf, uint32_t value) {
     longjmp(s->host, 1);
 }
 
+// ---- C++ exception landings: one host jmp_buf per live EH registration node (runtime.h), per thread ----
+namespace {
+struct EhSlot {
+    jmp_buf host;
+    Ctx* guest_ctx;  // the installing function's context: the throw ran on a nested one (GuestCall)
+    Ctx* host_ctx;   // tl_ctx at the install: the abandoned host frames above it may have changed it
+    uint32_t target;
+};
+thread_local std::unordered_map<uint32_t, EhSlot> tl_eh;  // entries of dead frames stay until their address is reused
+}  // namespace
+
+extern "C" jmp_buf* RecompEhPrepare(Ctx* ctx, uint32_t node) {
+    EhSlot& s = tl_eh[node];
+    s.guest_ctx = ctx;
+    s.host_ctx = tl_ctx;
+    return &s.host;
+}
+
+extern "C" void RecompEhResume(Ctx* ctx, uint32_t node, uint32_t target) {
+    auto it = tl_eh.find(node);
+    if (it == tl_eh.end()) Fatal("C++ catch for node %08x without a landing (target %08x)", node, target);
+    it->second.target = target;
+    if (it->second.guest_ctx != ctx) *it->second.guest_ctx = *ctx;
+    longjmp(it->second.host, 1);
+}
+
+extern "C" void RecompEhLand(Ctx* ctx, uint32_t node) {
+    EhSlot& s = tl_eh[node];
+    tl_ctx = s.host_ctx;
+    RecompDispatch(ctx, s.target);
+}
+
 namespace native {
 
 uint32_t GuestCall(uint32_t va, std::initializer_list<uint32_t> args, uint32_t ecx, uint32_t* edx_out) {
@@ -385,7 +400,7 @@ uint32_t GuestCall(uint32_t va, std::initializer_list<uint32_t> args, uint32_t e
 
 }  // namespace native
 
-// Debug: MAFIA2RE_SELFTEST=1 runs a few of the exe's own CRT float routines with known inputs (called once the CRT is up).
+// Debug: OUTLASTRE_SELFTEST=1 runs a few of the exe's own CRT float routines with known inputs (called once the CRT is up).
 namespace native {
 // GuestCall from a recompiled function's hook: the guest stack below c->esp is free, whatever tl_ctx says.
 uint32_t GuestCallFrom(Ctx* c, uint32_t va, std::initializer_list<uint32_t> args, uint32_t ecx) {
@@ -417,7 +432,7 @@ static double GuestCallF(uint32_t va, std::initializer_list<uint32_t> args) {
 }
 void RunSelfTest() {
     static bool done = false;
-    if (done || !getenv("MAFIA2RE_SELFTEST")) return;
+    if (done || !getenv("OUTLASTRE_SELFTEST")) return;
     done = true;
     const char* tests[] = {"0.707107", "1.4", "-0.5", "123.456", "1e-5", "100", "0.0001", "3.14159265358979", "-42.5e3", "0"};
     for (const char* t : tests) {
@@ -432,7 +447,7 @@ void RunSelfTest() {
 namespace native { extern std::atomic<uint64_t> g_frames; }
 extern "C" __attribute__((noinline)) void RecompNanHit(uint32_t addr) { asm volatile("" ::: "memory"); }  // gdb: break RecompNanHit
 extern "C" void RecompNanTrip(uint32_t addr, uint64_t bits) {
-    static const uint64_t after = getenv("MAFIA2RE_NAN_AFTER") ? strtoull(getenv("MAFIA2RE_NAN_AFTER"), nullptr, 10) : 0;
+    static const uint64_t after = getenv("OUTLASTRE_NAN_AFTER") ? strtoull(getenv("OUTLASTRE_NAN_AFTER"), nullptr, 10) : 0;
     if (native::g_frames.load() < after) return;
     static std::atomic<int> n{0};
     int k = n++;

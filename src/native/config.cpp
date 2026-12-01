@@ -1,5 +1,5 @@
-// Port settings: mafia2re.ini in the working directory (on Android: the app's external files directory, next to
-// game/), one `key = value` per line, `#` or `;` starts a comment. An environment variable MAFIA2RE_<KEY> (upper
+// Port settings: outlastre.ini in the working directory (on Android: the app's external files directory, next to
+// game/), one `key = value` per line, `#` or `;` starts a comment. An environment variable OUTLASTRE_<KEY> (upper
 // case) overrides the file.
 #include <cctype>
 #include <cstdlib>
@@ -17,10 +17,10 @@ std::map<std::string, std::string> Load() {
     std::map<std::string, std::string> m;
 #ifdef __ANDROID__
     // The first setting can be read before main() changes to this folder.
-    const char* base = getenv("MAFIA2RE_DATA_DIR");  // from GameActivity; SDL's JNI is not ready this early
-    FILE* f = fopen((std::string(base ? base : ".") + "/mafia2re.ini").c_str(), "r");
+    const char* base = getenv("OUTLASTRE_DATA_DIR");  // from GameActivity; SDL's JNI is not ready this early
+    FILE* f = fopen((std::string(base ? base : ".") + "/outlastre.ini").c_str(), "r");
 #else
-    FILE* f = fopen("mafia2re.ini", "r");
+    FILE* f = fopen("outlastre.ini", "r");
 #endif
     if (!f) return m;
     char line[512];
@@ -47,7 +47,7 @@ std::map<std::string, std::string> Load() {
 }  // namespace
 
 std::string Setting(const char* key, const char* def) {
-    std::string env = "MAFIA2RE_";
+    std::string env = "OUTLASTRE_";
     for (const char* k = key; *k; ++k) env += char(toupper((unsigned char)*k));
     if (const char* v = getenv(env.c_str())) return v;
     static std::once_flag once;

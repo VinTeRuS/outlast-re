@@ -2,8 +2,6 @@
 // Steam), the PhysX/APEX loader glue (the real PhysXCore/APEX run as recompiled images), the waveOut/ACM audio imports,
 // small Win32 leftovers, and native replacements of hot game functions (Native_<va>, NATIVE_OVERRIDES in
 // tools/recomp/*.py). Anything not listed here still logs and stops when called (imports.cpp).
-#include "m2_cull.h"
-#include "m2_octree.h"
 #include <cmath>
 #include <mutex>
 #include <unordered_map>
@@ -207,7 +205,7 @@ void px_NxCreateApexSDK(Ctx* c) {  // (desc, errorCode*): stdcall, 2 argument dw
 void k_GetCommandLineW(Ctx* c) {
     static uint32_t line = 0;
     if (!line) {
-        const char16_t text[] = u"\"C:\\Game\\mafia2.exe\"";
+        const char16_t text[] = u"\"C:\\Game\\OLGame.exe\"";
         line = HeapAlloc(sizeof(text));
         for (size_t i = 0; i < sizeof(text) / 2; ++i) W16(line + 2 * uint32_t(i), text[i]);
     }
@@ -447,6 +445,7 @@ const ImportDef kM2[] = {
     {"ole32.dll", "CoInitializeEx", Ret<2, 0>}, {"ole32.dll", "CoTaskMemFree", Ret<1, 0>},
     {"ole32.dll", "CoSetProxyBlanket", Ret<8, 0>}, {"ole32.dll", "StringFromGUID2", Ret<3, 0>},
     {"oleaut32.dll", "SysAllocString", o_SysAllocString}, {"oleaut32.dll", "SysFreeString", o_SysFreeString},
+    {"oleaut32.dll", "#2", o_SysAllocString}, {"oleaut32.dll", "#6", o_SysFreeString},  // by ordinal
 };
 ImportRegistrar g_m2(kM2);
 
@@ -490,210 +489,25 @@ static inline int16_t SynthClip(float v, double scale) {
     long r = lrint(double(v) * scale);
     return int16_t(r > 0x7fff ? 0x7fff : r < -0x8000 ? -0x8000 : r);
 }
-extern "C" void Native_00790817(Ctx* c) {
-    const float* b = native::Ptr<float>(native::Arg(c, 0));
-    int32_t bo1 = int32_t(native::Arg(c, 1));
-    uint32_t step = native::Arg(c, 2);
-    int16_t* out = native::Ptr<int16_t>(native::Arg(c, 3));
-    const float* w = native::Ptr<float>(R32(0x1c25e98u)) + (16 - bo1);
-    double scale;
-    memcpy(&scale, G(0x18ff330u), 8);
-    for (int j = 0; j < 16; ++j, w += 32, b += 16, out += step) {
-        float s = 0;
-        for (int k = 0; k < 16; k += 2) s += w[k] * b[k] - w[k + 1] * b[k + 1];
-        *out = SynthClip(s, scale);
-    }
-    {
-        float s = 0;
-        for (int k = 0; k < 16; k += 2) s += w[k] * b[k];
-        *out = SynthClip(s, scale);
-        out += step;
-    }
-    w += 2 * bo1 - 32 - 2;
-    b -= 16;
-    for (int j = 0; j < 15; ++j, w -= 32, b -= 16, out += step) {
-        float s = 0;
-        s -= w[1] * b[0];
-        for (int k = 1; k < 16; ++k) s -= w[1 - k] * b[k];
-        *out = SynthClip(s, scale);
-    }
-    native::Return(c, 0, 4);
-}
-// Box against frustum planes (m2_cull.h; difftest tools/difftest/cull_test.sh): cdecl (min, max, planes, mask, out).
-extern "C" void Native_01652180(Ctx* c) {
-    uint32_t out = 0;
-    uint32_t r = M2CullBox(native::Ptr<float>(native::Arg(c, 0)), native::Ptr<float>(native::Arg(c, 1)),
-                           native::Ptr<float>(native::Arg(c, 2)), native::Arg(c, 3), &out);
-    W32(native::Arg(c, 4), out);
-    native::Return(c, r, 0);
-}
-// Octree query f_0066feb0 (m2_octree.h), GATE_HOOK: octree_native = 0 runs the recompiled original; octree_check = 1
-// runs both (native without side effects first) and logs any difference in the objects written to the out array.
-static thread_local bool tl_octree_inside;
-extern "C" int Gate_OctreeQuery(Ctx* c) {
-    static const int on = native::SettingInt("octree_native", 1);
-    static const int check = native::SettingInt("octree_check", 0);
-    if (!on || tl_octree_inside) return 0;
-    const uint32_t tree = c->ecx, level = native::Arg(c, 0) & 0xff, root = native::Arg(c, 1), qbox = native::Arg(c, 2),
-                   sink = native::Arg(c, 3), out = native::Arg(c, 4);
-    if (check) {
-        std::vector<uint32_t> want;
-        m2oct::Walk(tree, uint8_t(level), root, qbox, [&](uint32_t o) { want.push_back(o); return true; });
-        const uint32_t before = R32(out + 0x208), cap = R32(out + 0x204);
-        tl_octree_inside = true;
-        const uint32_t r = native::GuestCallFrom(c, 0x0066feb0, {native::Arg(c, 0), root, qbox, sink, out}, tree) & 0xff;
-        tl_octree_inside = false;
-        static uint64_t calls, objects, bad, skipped;
-        ++calls;
-        if (before + want.size() > cap) {
-            ++skipped;  // the original flushed to the sink: only the uninterrupted case is compared
-        } else {
-            objects += want.size();
-            bool same = r == 1 && R32(out + 0x208) == before + want.size();
-            for (size_t i = 0; same && i < want.size(); ++i) same = R32(R32(out + 0x200) + 4 * (before + i)) == want[i];
-            if (!same && ++bad <= 20)
-                native::Log("octree check: MISMATCH tree %x level %u root %x: native %zu objects, original %u (r %u)", tree,
-                            level, root, want.size(), R32(out + 0x208) - before, r);
-        }
-        if ((calls & 0xffff) == 0)
-            native::Log("octree check: %llu calls, %llu objects compared, %llu mismatches, %llu flushed (not compared)",
-                        (unsigned long long)calls, (unsigned long long)objects, (unsigned long long)bad,
-                        (unsigned long long)skipped);
-        native::Return(c, r, 5);
-        return 1;
-    }
-    const bool r = m2oct::Walk(tree, uint8_t(level), root, qbox, [&](uint32_t o) {
-        uint32_t n = R32(out + 0x208);
-        const uint32_t cap = R32(out + 0x204);
-        if (n == cap) {
-            const uint32_t fn = R32(R32(sink) + 4);
-            if ((native::GuestCallFrom(c, fn, {R32(out + 0x200), n}, sink) & 0xff) == 0) return false;
-            W32(out + 0x208, 0);
-            n = 0;
-        }
-        if (n < cap) {
-            W32(R32(out + 0x200) + 4 * n, o);
-            W32(out + 0x208, n + 1);
-        }
-        return true;
-    });
-    native::Return(c, r ? 1 : 0, 5);
-    return 1;
-}
-// Box inside `count` planes (m2_cull.h): cdecl (min, max, planes, count).
-extern "C" void Native_016522a0(Ctx* c) {
-    native::Return(c, M2CullBoxAll(native::Ptr<float>(native::Arg(c, 0)), native::Ptr<float>(native::Arg(c, 1)),
-                                   native::Ptr<float>(native::Arg(c, 2)), int32_t(native::Arg(c, 3))), 0);
-}
-extern "C" void Native_00e73200(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_00e75b50(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_101e19c0(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_101e1ea0(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_10030350(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_100306c0(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_1002ee00(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_10033b30(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_10031e20(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_10037180(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_1004aa10(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_10058670(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_1002e090(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_1003a6e0(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_10029710(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_10035fc0(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_10015d40(Ctx* c) { NativeMemmove(c); }
-extern "C" void Native_10016340(Ctx* c) { NativeMemmove(c); }
 
-// ---- PRE_HOOKS (tools/recomp/*.py): run at a recompiled function's entry ----
-// The game's own video options (menu "Графика"), stored in the player profile: thiscall setters with one argument,
-// called when the profile loads and from the menu. Settings game_geometry (0-2: LOD distance x1.0/x1.3/x1.6),
-// game_shadows (0-2) and game_ao (0/1) force a value; -1 keeps the player's choice (desktop default). Android defaults
-// to the lowest of all three: the GPU is the limit on phones (low has about a fifth fewer render passes than high).
-// game_detail (the settings panel's "Графика игры": 0 low, 1 medium, 2 high, -1 "from the game's menu": nothing forced)
-// sets all three; a game_* key wins over it.
-static void ForceVideoOption(Ctx* c, const char* key, const int (&by_detail)[3], const char* what) {
+// Game state for the touch controls and autoplay (1 player, 2 vehicle, 4 movie, 8 known, 16 menu background).
+// shortcut: always "unknown" until the UE3 state is read from the engine; touch layout stays on the default.
+namespace native { int GameStateBits() { return 0; } }
 #ifdef __ANDROID__
-    const int detail = native::SettingInt("game_detail", 0);
-#else
-    const int detail = native::SettingInt("game_detail", -1);
+#include <jni.h>
+extern "C" JNIEXPORT jint JNICALL Java_com_outlastre_game_TouchControls_nativeGameState(JNIEnv*, jclass) { return 0; }
 #endif
-    const int v = native::SettingInt(key, detail >= 0 && detail <= 2 ? by_detail[detail] : -1);
-    if (v < 0) return;
-    const uint32_t old = R32(c->esp + 4);
-    if (old != uint32_t(v)) native::Log("video option %s: %u -> %d (setting %s)", what, old, v, key);
-    W32(c->esp + 4, uint32_t(v));
-}
-extern "C" void Hook_SetAmbientOcclusion(Ctx* c) { ForceVideoOption(c, "game_ao", {0, 0, 1}, "ambient occlusion"); }
-extern "C" void Hook_SetShadowQuality(Ctx* c) { ForceVideoOption(c, "game_shadows", {0, 1, 2}, "shadow quality"); }
-extern "C" void Hook_SetGeometryDetail(Ctx* c) { ForceVideoOption(c, "game_geometry", {0, 1, 2}, "geometry detail"); }
-// f_00b43d40 (thiscall, the renderer's option setter: id, float): the geometry detail setter above ends in id 0x16 =
-// LOD distance (1.0 / 1.3 / 1.6 by detail). Setting lod_distance (percent, Android default 90) scales it between the
-// game's three steps: a little less far detail, fewer draws on the render thread, which is the limit on phones.
-extern "C" void Hook_SetEngineOption(Ctx* c) {
-#ifdef __ANDROID__
-    static const int pct = native::SettingInt("lod_distance", 90);
-#else
-    static const int pct = native::SettingInt("lod_distance", 100);
-#endif
-    if (pct == 100 || pct <= 0 || R32(c->esp + 4) != 0x16) return;
-    float v;
-    uint32_t bits = R32(c->esp + 8);
-    memcpy(&v, &bits, 4);
-    const float scaled = v * float(pct) / 100.0f;
-    memcpy(&bits, &scaled, 4);
-    W32(c->esp + 8, bits);
-    native::Log("LOD distance %.2f -> %.2f (lod_distance %d%%)", v, scaled, pct);
-}
+#include "extra_natives.inc"
 
-// f_0173db90 (renderer setup, thiscall): `if (device->gpu_count > 1) flags &= ~0x0c` switches off the game's shadow
-// map cache for SLI/CrossFire. The count (device + 0x2040) comes from NvAPI or, for an ATI adapter, from a helper
-// (f_00ead670) that leaves it uninitialised here, so the game saw several GPUs and redrew its three far shadow maps
-// (50, 125 and 312 m: ~1 100 of ~2 900 draws a frame) every frame. With one GPU a far map is redrawn only when the
-// camera has moved a tenth of the map's range from where it was drawn; objects that appear later are added to it.
-// Setting shadow_cache = 0 gives the old behaviour.
-extern "C" void Hook_RendererSetup(Ctx* c) {
-    static const bool cache = native::SettingInt("shadow_cache", 1) != 0;
-    if (!cache) return;
-    const uint32_t device = R32(c->ecx + 0xa4);
-    if (!device) return;
-    const uint32_t gpus = R32(device + 0x2040);
-    if (gpus != 1) native::Log("renderer: GPU count %u -> 1 (keeps the game's shadow map cache on)", gpus);
-    W32(device + 0x2040, 1);
-}
-// Cloth::solve (f_10005230, thiscall): the cloth solver was a third of the CPU time in the benchmark, linear in
-// solverIterations ([this+0x80], default 5). Setting cloth_iterations (0 = the game's value) caps it, like
-// NpCloth::setSolverIterations would; without it game_detail picks: low 2, medium 3, high the game's 5
-// (PC bench: 25.5 fps -> 29.4 at 3, 30.1 at 2).
-extern "C" void Hook_ClothSolve(Ctx* c) {
-#ifdef __ANDROID__
-    static const int detail = native::SettingInt("game_detail", 0);
-#else
-    static const int detail = native::SettingInt("game_detail", -1);
-#endif
-    static const int cap = [] {  // -1 / missing: by game_detail ("Ткань: Авто" in the settings panel)
-        const int v = native::SettingInt("cloth_iterations", -1);
-        return v >= 0 ? v : detail == 0 ? 2 : detail == 1 ? 3 : 0;
-    }();
-    if (cap <= 0 || !c->ecx) return;
-    const uint32_t iters = R32(c->ecx + 0x80);
-    if (iters <= uint32_t(cap)) return;
-    static std::atomic<bool> logged{false};
-    if (!logged.exchange(true)) native::Log("cloth: solver iterations %u -> %d (cloth_iterations / game_detail)", iters, cap);
-    W32(c->ecx + 0x80, uint32_t(cap));
-}
-// NxScene::createCloth(const NxClothDesc& desc): safety net against NaN poses (once caused by the recompiler dropping
-// flags at ret). A NaN globalPose makes PhysX reject the cloth, so it is replaced by identity and
-// logged; it has not fired since that fix.
-extern "C" void Hook_PxCreateCloth(Ctx* c) {
-    uint32_t desc = R32(c->esp + 4);
-    if (!desc) return;
-    bool nan = false;
-    for (int i = 0; i < 12; ++i) {
-        uint32_t bits = R32(desc + 4 + 4 * uint32_t(i));
-        if ((bits & 0x7f800000u) == 0x7f800000u && (bits & 0x007fffffu)) nan = true;
-    }
-    if (!nan) return;
-    static const uint32_t kIdentity[12] = {0x3f800000, 0, 0, 0, 0x3f800000, 0, 0, 0, 0x3f800000, 0, 0, 0};  // M (3x3 row-major), t
-    for (int i = 0; i < 12; ++i) W32(desc + 4 + 4 * uint32_t(i), kIdentity[i]);
-    native::Log("createCloth: NaN globalPose replaced by identity");
+// msvcr100 _JumpToContinuation(target, pRN), stdcall: the CRT's own sequence, with the final `jmp eax` replaced by a
+// landing in the host frame of the function that installed pRN (docs/exceptions.md).
+extern "C" void Native_78b238cc(Ctx* c) {
+    using namespace native;
+    const uint32_t target = Arg(c, 0), node = Arg(c, 1), head = R32(c->fs_base);
+    W32(c->fs_base, R32(head));
+    c->ebp = node + 12;
+    c->esp = R32(node - 4);
+    c->eax = target;
+    c->ebx = node;
+    RecompEhResume(c, node, target);
 }

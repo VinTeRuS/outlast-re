@@ -1,4 +1,4 @@
-package com.mafia2re.game;
+package com.outlastre.game;
 
 import android.content.Context;
 import android.os.Bundle;
@@ -38,14 +38,14 @@ public class GameActivity extends SDLActivity {
      */
     private boolean vulkan11Only() {
         if (!new java.io.File(getApplicationInfo().nativeLibraryDir, "libdxvk_d3d9_19.so").exists()) return false;
-        // mafia2re.ini (gear menu → System → DXVK): 0/auto (default), 19 or 1.9, 2
+        // outlastre.ini (gear menu → System → DXVK): 0/auto (default), 19 or 1.9, 2
         String forced = iniValue("dxvk_version");
         if (forced.equals("2")) return false;
         // vulkan_driver.cpp leaves dxvk19_auto where ARM's driver is r38 or older (DXVK 2.x draws garbage there)
         java.io.File ext = getExternalFilesDir(null);
         boolean oldArm = ext != null && new java.io.File(ext, "dxvk19_auto").exists();
-        if (!forced.equals("19") && !forced.equals("1.9") && !(oldArm && Os.getenv("MAFIA2RE_CUSTOM_DRIVER") == null)) {
-            if (new java.io.File("/dev/kgsl-3d0").exists() || Os.getenv("MAFIA2RE_CUSTOM_DRIVER") != null) return false;
+        if (!forced.equals("19") && !forced.equals("1.9") && !(oldArm && Os.getenv("OUTLASTRE_CUSTOM_DRIVER") == null)) {
+            if (new java.io.File("/dev/kgsl-3d0").exists() || Os.getenv("OUTLASTRE_CUSTOM_DRIVER") != null) return false;
             android.content.pm.PackageManager pm = getPackageManager();
             // 0x403000 = Vulkan 1.3; a phone without the feature at all has no Vulkan the game could use anyway
             if (!pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x401000)
@@ -54,7 +54,7 @@ public class GameActivity extends SDLActivity {
             }
         }
         try {
-            Os.setenv("MAFIA2RE_DXVK19", "1", true);
+            Os.setenv("OUTLASTRE_DXVK19", "1", true);
         } catch (ErrnoException e) {
             return false;
         }
@@ -81,11 +81,11 @@ public class GameActivity extends SDLActivity {
         return cores > 0;
     }
 
-    /** A value from mafia2re.ini (the native side reads the same file), "" when unset. */
+    /** A value from outlastre.ini (the native side reads the same file), "" when unset. */
     private String iniValue(String key) {
         java.io.File dir = getExternalFilesDir(null);
         if (dir == null) return "";
-        try (BufferedReader r = new BufferedReader(new FileReader(new java.io.File(dir, "mafia2re.ini")))) {
+        try (BufferedReader r = new BufferedReader(new FileReader(new java.io.File(dir, "outlastre.ini")))) {
             for (String line; (line = r.readLine()) != null;) {
                 line = line.split("[#;]", 2)[0];
                 int eq = line.indexOf('=');
@@ -204,10 +204,10 @@ public class GameActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // The native side loads the bundled Vulkan driver (Turnip, on Adreno) from the extracted libraries.
         try {
-            Os.setenv("MAFIA2RE_NATIVE_LIB_DIR", getApplicationInfo().nativeLibraryDir, true);
-            Os.setenv("MAFIA2RE_CREDIT", SetupActivity.CREDIT, true);
+            Os.setenv("OUTLASTRE_NATIVE_LIB_DIR", getApplicationInfo().nativeLibraryDir, true);
+            Os.setenv("OUTLASTRE_CREDIT", SetupActivity.CREDIT, true);
             java.io.File files = getExternalFilesDir(null);
-            if (files != null) Os.setenv("MAFIA2RE_DATA_DIR", files.getAbsolutePath(), true);
+            if (files != null) Os.setenv("OUTLASTRE_DATA_DIR", files.getAbsolutePath(), true);
         } catch (ErrnoException ignored) {
             // the system Vulkan driver is used
         }

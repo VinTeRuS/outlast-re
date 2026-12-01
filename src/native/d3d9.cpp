@@ -327,7 +327,7 @@ D3DPRESENT_PARAMETERS ToHost(uint32_t g) {
 #ifdef __ANDROID__
     const bool windowed = true;
 #else
-    const bool windowed = getenv("MAFIA2RE_WINDOWED") != nullptr;
+    const bool windowed = getenv("OUTLASTRE_WINDOWED") != nullptr;
 #endif
     if (windowed) {
         p.Windowed = TRUE;
@@ -1003,7 +1003,7 @@ M(IDirect3DDevice9, Reset) {
     ToGuest(pp, Arg(c, 1));
     Return(c, uint32_t(hr), 2);
 }
-// Setting shot=<frame>[,<frame>...] (MAFIA2RE_SHOT): the back buffer of those presents is saved as shot_<frame>.ppm in
+// Setting shot=<frame>[,<frame>...] (OUTLASTRE_SHOT): the back buffer of those presents is saved as shot_<frame>.ppm in
 // the working directory (debugging without a desktop screenshot tool; on Android only the game's own frame).
 // Writes the back buffer as a PPM (shared by the screenshot options and the debug console's `drawshot`).
 bool SaveBackbuffer(IDirect3DDevice9* dev, const std::string& name) {
@@ -1053,7 +1053,7 @@ void DebugDrawShot(int n) {
 }
 void MaybeScreenshot(IDirect3DDevice9* dev) {
     g_draw_index = 0;
-    static const std::string spec_setting = Setting("shot", "");  // mafia2re.ini `shot = ...` works on Android
+    static const std::string spec_setting = Setting("shot", "");  // outlastre.ini `shot = ...` works on Android
     static const char* spec = spec_setting.empty() ? nullptr : spec_setting.c_str();
     static uint32_t frame = 0;
     ++frame;
@@ -1132,14 +1132,14 @@ bool WaitForWindow(int seconds) {
     return false;
 }
 
-extern "C" JNIEXPORT jfloat JNICALL Java_com_mafia2re_game_TouchControls_nativeFps(JNIEnv*, jclass) {
+extern "C" JNIEXPORT jfloat JNICALL Java_com_outlastre_game_TouchControls_nativeFps(JNIEnv*, jclass) {
     return native::g_fps.load(std::memory_order_relaxed);
 }
-extern "C" JNIEXPORT jfloat JNICALL Java_com_mafia2re_game_TouchControls_nativeFrameMs(JNIEnv*, jclass) {
+extern "C" JNIEXPORT jfloat JNICALL Java_com_outlastre_game_TouchControls_nativeFrameMs(JNIEnv*, jclass) {
     float fps = native::g_fps.load(std::memory_order_relaxed);
     return fps > 0 ? 1000.0f / fps : 0;
 }
-extern "C" JNIEXPORT jint JNICALL Java_com_mafia2re_game_TouchControls_nativeMemoryMiB(JNIEnv*, jclass) {
+extern "C" JNIEXPORT jint JNICALL Java_com_outlastre_game_TouchControls_nativeMemoryMiB(JNIEnv*, jclass) {
     long pages = 0, resident = 0;
     if (FILE* f = fopen("/proc/self/statm", "r")) {
         if (fscanf(f, "%ld %ld", &pages, &resident) != 2) resident = 0;
@@ -1147,12 +1147,12 @@ extern "C" JNIEXPORT jint JNICALL Java_com_mafia2re_game_TouchControls_nativeMem
     }
     return jint(resident * (sysconf(_SC_PAGESIZE) / 1024) / 1024);
 }
-extern "C" JNIEXPORT void JNICALL Java_com_mafia2re_game_TouchControls_nativeSetFpsLimit(JNIEnv*, jclass, jint) {}
-extern "C" JNIEXPORT void JNICALL Java_com_mafia2re_game_GameSurface_nativeSurfaceGone(JNIEnv*, jclass) {
+extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_TouchControls_nativeSetFpsLimit(JNIEnv*, jclass, jint) {}
+extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_GameSurface_nativeSurfaceGone(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(g_present_mutex);
     g_surface_gone = true;
 }
-extern "C" JNIEXPORT void JNICALL Java_com_mafia2re_game_GameSurface_nativeSurfaceReady(JNIEnv*, jclass) {
+extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_GameSurface_nativeSurfaceReady(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(g_present_mutex);
     g_surface_gone = false;
 }
@@ -1165,7 +1165,7 @@ bool WaitForWindow(int) { return true; }
 // calls a second on the desktop). The answer is the same, but polling costs a whole core and battery on a phone:
 // only the first miss of a streak flushes (D3DGETDATA_FLUSH makes DXVK submit), later misses yield the core and,
 // for a longer wait, sleep a little.
-// fake_gpu = <vendor hex>:<device hex>:<description> (MAFIA2RE_FAKE_GPU): report another adapter to the game, to
+// fake_gpu = <vendor hex>:<device hex>:<description> (OUTLASTRE_FAKE_GPU): report another adapter to the game, to
 // reproduce on the desktop what the game does with a phone GPU (its configuration scripts pick settings by vendor
 // and device id).
 M(IDirect3D9, GetAdapterIdentifier) {
@@ -1399,7 +1399,7 @@ M(IDirect3DDevice9, Present) {
         PerfHintFrame(std::chrono::duration_cast<std::chrono::nanoseconds>(now - work_start).count());
         work_start = now;
     }
-    // fps_limit (mafia2re.ini, the settings panel's presets): frames are paced to at most that rate, which keeps a
+    // fps_limit (outlastre.ini, the settings panel's presets): frames are paced to at most that rate, which keeps a
     // phone cooler (and its clocks up longer) when the game would otherwise run unevenly above it.
     {
 #ifdef __ANDROID__
@@ -1633,7 +1633,7 @@ M(IDirect3DDevice9, CreateTexture) {
         format = D3DFORMAT(r565_as);
     }
     TexAdapt a = PlanTexture(w, h, levels, usage, format);
-    static const bool trace_tex = getenv("MAFIA2RE_TRACE_D3D") != nullptr;
+    static const bool trace_tex = getenv("OUTLASTRE_TRACE_D3D") != nullptr;
     if (trace_tex) Log("CreateTexture %ux%u levels %u usage %x fmt %x pool %u (from %08x)", w, h, levels, usage, unsigned(format), Arg(c, 6), R32(c->esp));
     IDirect3DTexture9* tex = nullptr;
     HRESULT hr = Host<IDirect3DDevice9>(Arg(c, 0))->CreateTexture(
@@ -2234,7 +2234,7 @@ bool RtSkip(uint32_t prims) {
 }
 // Clear: dropped together with the draws of a skipped cube face (a cleared face would go black until its turn).
 bool ClearSkip() { return g_rt_env_skip || (g_rt_is_shadow && g_ds_shadow_skip); }
-void MemmoveStatsLog();  // m2_imports.cpp
+void MemmoveStatsLog();  // game_imports.cpp
 void RtLog() {
     if (!RtStatsOn()) return;
     static auto last = std::chrono::steady_clock::now();

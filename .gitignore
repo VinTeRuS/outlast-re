@@ -14,3 +14,4 @@ re/functions.csv
 *.u
 *.bik
 re/extra_functions.txt
+re/*/

@@ -5,6 +5,10 @@
 #include <sched.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#ifndef __ANDROID__
+#include <dlfcn.h>
+#include <execinfo.h>
+#endif
 #include <sys/statvfs.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -35,7 +39,7 @@ std::mutex g_kernel_mutex;
 std::condition_variable g_kernel_cv;
 LoadedImage g_engine;
 const char* const kGuestGameDir = "C:\\Game";
-const char* const kGuestExeDir = "C:\\Game\\pc";  // the exe finds its install root one level up (sds is root\\pc\\sds, edit is root\\edit)
+const char* const kGuestExeDir = "C:\\Game\\Binaries\\Win32";  // UE3 finds its root two levels up (..\\..\\OLGame)
 
 namespace {
 
@@ -93,7 +97,8 @@ std::string HostRootFor(char drive) {
     // C:\Game is the game directory; everything else on C: lives under native_c (saves, settings): in the app's
     // data folder on Android (the game folder may be shared storage), next to the game folder elsewhere.
     (void)drive;
-    return g_data_dir ? std::string(g_data_dir) + "/native_c" : std::string(g_game_dir) + "/../native_c";
+    // desktop: the working folder (the game folder may be someone's install, e.g. inside a Wine prefix)
+    return g_data_dir ? std::string(g_data_dir) + "/native_c" : "native_c";
 }
 
 // Finds `name` in `dir` ignoring case; returns the real name or `name` itself when nothing matches.
@@ -415,7 +420,7 @@ std::string LowerName(const char* s) {
 }
 
 uint32_t ModuleHandle(const std::string& name) {
-    if (name == "mafia2.exe") return g_engine.base;
+    if (name == "olgame.exe") return g_engine.base;
     std::lock_guard<std::mutex> lock(g_modules_mutex);
     for (size_t i = 0; i < g_module_names.size(); ++i) {
         if (g_module_names[i] == name) return kModuleBase + 0x10000 * uint32_t(i);
@@ -429,7 +434,7 @@ bool KnownLibrary(const std::string& name) {
     static const char* known[] = {"kernel32.dll", "user32.dll", "advapi32.dll", "msvcr90.dll", "d3d9.dll",
                                   "d3dx9_27.dll", "dsound.dll", "dinput8.dll", "winmm.dll", "ws2_32.dll",
                                   "wsock32.dll", "shell32.dll", "ole32.dll", "gdi32.dll", "imm32.dll", "usp10.dll",
-                                  "version.dll", "psapi.dll", "dbghelp.dll", "steam_api.dll", "mafia2.exe", "physxloader.dll"};
+                                  "version.dll", "psapi.dll", "dbghelp.dll", "steam_api.dll", "olgame.exe", "physxloader.dll"};
     for (const char* k : known)
         if (name == k) return true;
     return false;
@@ -630,14 +635,20 @@ struct ExtraDll {
     uint32_t base;
     LoadedImage img;
 };
-ExtraDll g_extra[] = {{"physxcore.dll", "PhysXCore_283.dll", kPhysxBase, {}},
-                      {"nxcooking.dll", "NxCooking_283.dll", kNxCookingBase, {}},
-                      {"apex_release.dll", "APEX_release.dll", 0x10400000u, {}},
-                      {"apex_clothing.dll", "APEX_Clothing.dll", 0x10500000u, {}},
-                      {"apex_destructible.dll", "APEX_Destructible.dll", 0x10600000u, {}},
-                      {"apex_emitter.dll", "APEX_Emitter.dll", 0x10700000u, {}},
-                      {"apex_iofx.dll", "APEX_IOFX.dll", 0x10800000u, {}},
-                      {"apex_particles.dll", "APEX_Particles.dll", 0x10900000u, {}}};
+// Bases: tools/regen_extra.sh generates each image's code for the same address.
+ExtraDll g_extra[] = {{"physxcore.dll", "PhysXCore.dll", kPhysxBase, {}},
+                      {"physxcooking.dll", "PhysXCooking.dll", 0x10280000u, {}},
+                      {"physxloader.dll", "PhysXLoader.dll", 0x10300000u, {}},
+                      {"physxextensions.dll", "PhysXExtensions.dll", 0x10320000u, {}},
+                      {"nxcharacter.dll", "NxCharacter.dll", 0x10360000u, {}},
+                      {"apexframework_x86.dll", "ApexFramework_x86.dll", 0x10400000u, {}},
+                      {"apex_clothing_x86.dll", "APEX_Clothing_x86.dll", 0x10560000u, {}},
+                      {"apex_destructible_x86.dll", "APEX_Destructible_x86.dll", 0x10680000u, {}},
+                      {"libogg.dll", "libogg.dll", 0x107d0000u, {}},
+                      {"libvorbisfile.dll", "libvorbisfile.dll", 0x107e0000u, {}},
+                      {"libvorbis.dll", "libvorbis.dll", 0x10800000u, {}},
+                      {"msvcr100.dll", "msvcr100.dll", 0x109a0000u, {}},
+                      {"msvcp100.dll", "msvcp100.dll", 0x10a60000u, {}}};
 ExtraDll* ExtraByName(const std::string& n) {
     for (ExtraDll& e : g_extra) if (n == e.name) return &e;
     return nullptr;
@@ -653,18 +664,19 @@ const LoadedImage* ExtraImageAt(uint32_t addr) {
 std::string PhysxDir() {
     std::string d = Setting("physx_dir", "");
     if (!d.empty()) return d;
-    if (g_data_dir) return std::string(g_game_dir) + "/physx";  // Android: next to pc/, wherever the game lives
+    if (g_data_dir) return std::string(g_game_dir) + "/extra";  // Android: next to Binaries/, wherever the game lives
     const char* home = getenv("HOME");
-    return std::string(home ? home : ".") + "/mafia2-re-data/physx";
+    return std::string(home ? home : ".") + "/outlast-re-data/extra";
 }
 // Loads (once) the recompiled extra image `name` (lower case) and returns its base, or 0.
 uint32_t LoadExtraDll(const std::string& name) {
     ExtraDll* e = ExtraByName(name);
     if (!e) return 0;
     if (!e->img.base) {
-        // APEX ships in the game folder; PhysX comes from its installer (physx dir)
-        std::string path = (strncmp(e->file, "APEX", 4) == 0 ? std::string(g_game_dir) + "/pc" : PhysxDir()) + "/" + e->file;
+        // CRT, PhysX, APEX and vorbis all come from one folder (setting physx_dir; ~/outlast-re-data/extra)
+        std::string path = PhysxDir() + "/" + e->file;
         if (!LoadImage(path.c_str(), &e->img, e->base)) Fatal("cannot load %s", path.c_str());
+        if (e->img.base + e->img.size > kPhysxBase + kExtraReserve) Fatal("%s ends past the extra image range", e->name);
         Log("%s loaded at %08x, entry %08x", e->name, e->img.base, e->img.entry);
         GuestCall(e->img.entry, {e->img.base, 1, 0});  // DllMain(DLL_PROCESS_ATTACH)
     }
@@ -717,7 +729,7 @@ K(GetProcAddress) {
 }
 K(GetModuleFileNameA) {
     uint32_t buf = Arg(c, 1), size = Arg(c, 2);  // any module: the exe's path (the PhysX and APEX DLLs sit beside it)
-    std::string p = std::string(kGuestExeDir) + "\\mafia2.exe";
+    std::string p = std::string(kGuestExeDir) + "\\OLGame.exe";
     uint32_t n = uint32_t(p.size()) < size ? uint32_t(p.size()) : size - 1;
     memcpy(Str(buf), p.c_str(), n);
     Str(buf)[n] = 0;
@@ -741,16 +753,131 @@ K(OutputDebugStringA) {
     Log("debug: %s", Str(Arg(c, 0)));
     Return(c, 0, 1);
 }
+// ---- SEH dispatch (docs/exceptions.md): the registration chain at TEB+0, handlers run as cdecl guest calls ----
+// Scratch for the exception record and context lives on the guest stack below the raiser; c->esp is lowered while
+// handlers run so their frames go further down. A handler that catches never returns: _JumpToContinuation
+// (Native_78b238cc) longjmps to the catching function.
+namespace {
+constexpr uint32_t kChainEnd = 0xffffffffu;
+constexpr uint32_t kScratch = 0x400;  // exception record (0x50) at +0, CONTEXT (0x2cc) at +0x60, dispatcher at +0x330
+
+uint32_t SehScratch(Ctx* c) {
+    uint32_t p = (c->esp - kScratch) & ~15u;
+    memset(Str(p), 0, kScratch - 16);
+    return p;
+}
+
+// args: magic, thrown object, ThrowInfo -> CatchableTypeArray -> first CatchableType -> TypeDescriptor (+8 name)
+void LogCxxThrow(Ctx* c) {
+    const uint32_t args = Arg(c, 3), obj = R32(args + 4), info = R32(args + 8);
+    if (!info) return;
+    const uint32_t type = R32(R32(R32(info + 12) + 4) + 4);
+    Log("  C++ exception %s, object %08x", type ? Str(type + 8) : "?", obj);
+    if (type && strstr(Str(type + 8), "exception") && R32(obj + 4)) Log("  what(): %s", Str(R32(obj + 4)));
+    if (type && strcmp(Str(type + 8), ".PA_W") == 0 && R32(obj)) Log("  thrown text: %s", WideToUtf8(R32(obj)).c_str());
+}
+
+// Returns true when a handler resumed execution (ExceptionContinueExecution): the caller's return was set up.
+bool DispatchSeh(Ctx* c, uint32_t code) {
+    const uint32_t saved_esp = c->esp, flags = Arg(c, 1), nargs = std::min(Arg(c, 2), 15u), args = Arg(c, 3);
+    static int logged = 0;
+    if (code == 0xe06d7363u && logged++ < 8) LogCxxThrow(c);
+    const uint32_t rec = SehScratch(c), ctxr = rec + 0x60, disp = rec + 0x330;
+    W32(rec, code);
+    W32(rec + 4, flags);
+    W32(rec + 12, R32(saved_esp));
+    W32(rec + 16, nargs);
+    for (uint32_t i = 0; i < nargs && args; ++i) W32(rec + 20 + 4 * i, R32(args + 4 * i));
+    W32(ctxr, 0x10007);
+    W32(ctxr + 0xa0, c->esi); W32(ctxr + 0xa4, c->ebx); W32(ctxr + 0xb4, c->ebp);
+    W32(ctxr + 0xb8, R32(saved_esp)); W32(ctxr + 0xc4, saved_esp + 20);
+    c->esp = rec - 32;
+    bool resumed = false;
+    for (uint32_t node = R32(c->fs_base); node && node != kChainEnd;) {
+        const uint32_t next = R32(node);
+        const uint32_t r = GuestCallFrom(c, R32(node + 4), {rec, node, ctxr, disp});
+        if (r == 0) {  // ExceptionContinueExecution
+            if (flags & 1) Fatal("SEH handler %08x continued a noncontinuable exception %08x", R32(node + 4), code);
+            resumed = true;
+            break;
+        }
+        node = next;
+    }
+    c->esp = saved_esp;
+    if (resumed) Return(c, 0, 4);
+    return resumed;
+}
+}  // namespace
+
+K(RtlUnwind) {
+    const uint32_t target = Arg(c, 0), saved_esp = c->esp;
+    uint32_t rec = Arg(c, 2);
+    const uint32_t scratch = SehScratch(c), ctxr = scratch + 0x60, disp = scratch + 0x330;
+    if (!rec) {
+        rec = scratch;
+        W32(rec, 0xc0000027u);  // STATUS_UNWIND
+    }
+    W32(rec + 4, R32(rec + 4) | 2 | (target ? 0 : 4));  // EXCEPTION_UNWINDING (| EXIT_UNWIND)
+    W32(ctxr, 0x10007);
+    W32(ctxr + 0xb4, c->ebp); W32(ctxr + 0xc4, saved_esp + 20);
+    c->esp = scratch - 32;
+    for (uint32_t node; (node = R32(c->fs_base)) && node != kChainEnd && node != target;) {
+        GuestCallFrom(c, R32(node + 4), {rec, node, ctxr, disp});
+        W32(c->fs_base, R32(node));  // unlink after the handler, as Wine does
+    }
+    c->esp = saved_esp;
+    Return(c, 0, 4);
+}
 K(RaiseException) {
     uint32_t code = Arg(c, 0);
     if (code == 0x406d1388u) {  // MSVC SetThreadName convention: ignored
         Return(c, 0, 4);
         return;
     }
+    if (DispatchSeh(c, code)) return;
+    if (code == 0xe06d7363u) {  // MSVC C++ throw: UE3 throws after appErrorf, whose text is still on this stack
+        LogCxxThrow(c);
+#ifndef __ANDROID__
+        {  // recompiled callers: offsets in the binary, for addr2line -f -e outlast-native
+            void* pcs[48];
+            int n = backtrace(pcs, 48);
+            std::string line = "  native stack:";
+            Dl_info info{};
+            for (int k = 0; k < n; ++k) {
+                if (!dladdr(pcs[k], &info)) continue;
+                char b[24];
+                snprintf(b, sizeof(b), " %lx", (unsigned long)((char*)pcs[k] - (char*)info.dli_fbase));
+                line += b;
+            }
+            Log("%s", line.c_str());
+        }
+#endif
+        const uint32_t lo = c->esp, hi = c->esp + 0x10000;
+        int shown = 0;
+        for (uint32_t a = lo; a + 24 < hi && shown < 12; a += 2) {
+            uint32_t n = 0;
+            while (a + 2 * n < hi && n < 400) {
+                uint16_t ch = R16(a + 2 * n);
+                if (ch < 0x20 || ch > 0x7e) break;
+                ++n;
+            }
+            if (n >= 12 && R16(a + 2 * n) == 0) {
+                Log("  stack text %08x: %s", a, WideToUtf8(a).c_str());
+                ++shown;
+            }
+            a += 2 * n;
+        }
+    }
     Fatal("RaiseException %08x from %08x", code, R32(c->esp));
 }
 K(TerminateProcess) {
-    Log("TerminateProcess(%u)", Arg(c, 1));
+    Log("TerminateProcess(%u / %08x)", Arg(c, 1), Arg(c, 1));
+    // who asked (0xc0000409: /GS cookie or the CRT's invalid-parameter path): code addresses on the guest stack
+    for (uint32_t k = 0; k < 64; ++k) {
+        uint32_t v = R32(c->esp + 4 * k);
+        if ((v >= 0x400000 && v < 0x2200000) || (v >= kPhysxBase && v < kPhysxBase + kExtraReserve))
+            Log("  stack[%u] = %08x", k, v);
+    }
     _exit(int(Arg(c, 1)));
 }
 K(GetLastError) { Return(c, GetLastError()); }
@@ -1171,7 +1298,7 @@ K(CreateFileA) {
         struct stat st{};
         if (fstat(fd, &st) == 0 && st.st_size <= (64 << 20)) posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
     }
-    static const bool trace = getenv("MAFIA2RE_TRACE_FILES") != nullptr || SettingInt("trace_files", 0) != 0;
+    static const bool trace = getenv("OUTLASTRE_TRACE_FILES") != nullptr || SettingInt("trace_files", 0) != 0;
     if (trace) {
         Log("CreateFileA(%s, %x, disp %u) -> %s", name, access, disposition, fd < 0 ? strerror(errno) : "ok");
         // Likely callers: words of the guest stack that point into the exe's code.
@@ -1227,7 +1354,7 @@ K(ReadFile) {
     File* f = FileOf(Arg(c, 0));
     uint32_t buf = Arg(c, 1), n = Arg(c, 2), out = Arg(c, 3), ov = Arg(c, 4);
     if (!f) {
-        static const bool trace_bad = getenv("MAFIA2RE_TRACE_READS") != nullptr;
+        static const bool trace_bad = getenv("OUTLASTRE_TRACE_READS") != nullptr;
         if (trace_bad) Log("ReadFile(handle %08x, %u bytes) -> INVALID HANDLE (ret %08x)", Arg(c, 0), n, R32(c->esp));
         SetLastError(ERROR_INVALID_HANDLE);
         Return(c, 0, 5);
@@ -1244,13 +1371,13 @@ K(ReadFile) {
     if (us > 50000) g_io.slow.fetch_add(1, std::memory_order_relaxed);
     for (uint64_t m = g_io.max_us.load(); us > m && !g_io.max_us.compare_exchange_weak(m, us);) {
     }
-    static const bool trace_reads = getenv("MAFIA2RE_TRACE_READS") != nullptr;
-    {  // MAFIA2RE_WATCH=lo,hi (hex guest addresses): report reads that land in the range
+    static const bool trace_reads = getenv("OUTLASTRE_TRACE_READS") != nullptr;
+    {  // OUTLASTRE_WATCH=lo,hi (hex guest addresses): report reads that land in the range
         static uint32_t wlo = 0, whi = 0;
         static bool wparsed = false;
         if (!wparsed) {
             wparsed = true;
-            if (const char* w = getenv("MAFIA2RE_WATCH")) sscanf(w, "%x,%x", &wlo, &whi);
+            if (const char* w = getenv("OUTLASTRE_WATCH")) sscanf(w, "%x,%x", &wlo, &whi);
         }
         if (whi && r > 0 && buf < whi && buf + uint32_t(r) > wlo)
             Log("WATCH ReadFile(fd %d, buf %08x, %u bytes -> %zd, offset %lld) overlaps %08x-%08x (ret %08x)", f->fd, buf, n, r,
@@ -1406,7 +1533,7 @@ K(CreateDirectoryA) {
 K(RemoveDirectoryA) { Return(c, rmdir(HostPath(Str(Arg(c, 0))).c_str()) == 0, 1); }
 K(FindFirstFileA) {
     std::string full = FullGuestPath(Str(Arg(c, 0)));
-    static const bool trace_find = getenv("MAFIA2RE_TRACE_FILES") != nullptr;
+    static const bool trace_find = getenv("OUTLASTRE_TRACE_FILES") != nullptr;
     if (trace_find) Log("FindFirstFile(%s)", full.c_str());
     size_t slash = full.find_last_of('\\');
     auto* f = new Find();
@@ -1662,8 +1789,22 @@ K(GetStartupInfoA) {
     W32(si, 68);
     Return(c, 0, 1);
 }
+// UE3 switches come from setting game_args: -ONETHREAD keeps rendering on the game thread (no render-thread races
+// while the port is young), -nostartupmovies skips the logo movies.
+static std::string CommandLine() {
+    return "\"C:\\Game\\Binaries\\Win32\\OLGame.exe\" " + Setting("game_args", "-ONETHREAD -nostartupmovies -NOSPLASH");
+}
 K(GetCommandLineA) {
-    static uint32_t line = GuestStrdup("\"C:\\Game\\mafia2.exe\"");
+    static uint32_t line = GuestStrdup(CommandLine().c_str());
+    Return(c, line);
+}
+K(GetCommandLineW) {  // the command line is ASCII: widen byte by byte
+    static uint32_t line = [] {
+        std::string s = CommandLine();
+        uint32_t p = HeapAlloc(uint32_t(s.size() + 1) * 2);
+        for (size_t i = 0; i <= s.size(); ++i) W16(p + uint32_t(i) * 2, uint8_t(s[i]));
+        return p;
+    }();
     Return(c, line);
 }
 K(GetStdHandle) { Return(c, 0x00000f00u - Arg(c, 0), 1); }  // -10/-11/-12 -> distinct fake handles
@@ -2019,7 +2160,7 @@ K(MoveFileExW) {
 K(LoadLibraryW) { CallAnsi(c, k_LoadLibraryA, {0}); }
 K(GetModuleHandleW) { CallAnsi(c, k_GetModuleHandleA, {0}); }
 K(GetModuleFileNameW) {
-    std::string p = std::string(kGuestExeDir) + "\\mafia2.exe";
+    std::string p = std::string(kGuestExeDir) + "\\OLGame.exe";
     uint32_t buf = Arg(c, 1), size = Arg(c, 2);
     bool fits;
     uint32_t n = PutWide(buf, size, p, &fits);
@@ -2138,14 +2279,14 @@ K(GetEnvironmentVariableA) {
 #undef K
 
 const ImportDef kKernel32[] = {
-    E(GetStartupInfoA), E(GetCommandLineA), E(GetStdHandle), E(GetFileType), E(FlushConsoleInputBuffer), E(GetVersion), E(GetVersionExW), E(SetLastError), E(InterlockedIncrement), E(InterlockedExchangeAdd), E(HeapAlloc), E(LocalAlloc), E(LocalFree), E(GlobalAlloc), E(GlobalLock), E(GlobalUnlock), E(GlobalFree), E(GlobalSize), E(GlobalMemoryStatusEx), E(GetSystemInfo), E(SetPriorityClass), E(GetPriorityClass), E(GetThreadPriority), E(SetProcessAffinityMask), E(SetThreadIdealProcessor), E(SetThreadExecutionState), E(GetComputerNameA), E(GetComputerNameExA), E(OpenProcess), E(GetProcessTimes), E(DuplicateHandle), E(SleepEx), E(QueueUserAPC), E(WaitForMultipleObjectsEx), E(ReleaseMutex), E(InitializeCriticalSectionAndSpinCount), E(VirtualQuery), E(GetSystemTime), E(SystemTimeToFileTime), E(GetSystemDefaultLCID), E(GetLocaleInfoW), E(CompareStringW), E(LCMapStringW), E(WideCharToMultiByte), E(CreateFileW), E(GetFileAttributesW), E(SetFileAttributesW), E(DeleteFileW), E(CreateDirectoryW), E(RemoveDirectoryW), E(CopyFileW), E(MoveFileExW), E(LoadLibraryW), E(GetModuleHandleW), E(GetModuleFileNameW), E(FindFirstFileW), E(FindNextFileW), E(GetFullPathNameW), E(GetLongPathNameW), E(GetVolumePathNameW), E(GetSystemDirectoryW), E(GetWindowsDirectoryW), E(GetTempPathW), E(GetVolumeInformationW), E(CancelIo), E(FindFirstChangeNotificationW), E(FindNextChangeNotification), E(FindCloseChangeNotification), E(EnumResourceNamesA), E(SetEnvironmentVariableA), E(GetEnvironmentVariableA),
+    E(GetStartupInfoA), E(GetCommandLineA), E(GetCommandLineW), E(GetStdHandle), E(GetFileType), E(FlushConsoleInputBuffer), E(GetVersion), E(GetVersionExW), E(SetLastError), E(InterlockedIncrement), E(InterlockedExchangeAdd), E(HeapAlloc), E(LocalAlloc), E(LocalFree), E(GlobalAlloc), E(GlobalLock), E(GlobalUnlock), E(GlobalFree), E(GlobalSize), E(GlobalMemoryStatusEx), E(GetSystemInfo), E(SetPriorityClass), E(GetPriorityClass), E(GetThreadPriority), E(SetProcessAffinityMask), E(SetThreadIdealProcessor), E(SetThreadExecutionState), E(GetComputerNameA), E(GetComputerNameExA), E(OpenProcess), E(GetProcessTimes), E(DuplicateHandle), E(SleepEx), E(QueueUserAPC), E(WaitForMultipleObjectsEx), E(ReleaseMutex), E(InitializeCriticalSectionAndSpinCount), E(VirtualQuery), E(GetSystemTime), E(SystemTimeToFileTime), E(GetSystemDefaultLCID), E(GetLocaleInfoW), E(CompareStringW), E(LCMapStringW), E(WideCharToMultiByte), E(CreateFileW), E(GetFileAttributesW), E(SetFileAttributesW), E(DeleteFileW), E(CreateDirectoryW), E(RemoveDirectoryW), E(CopyFileW), E(MoveFileExW), E(LoadLibraryW), E(GetModuleHandleW), E(GetModuleFileNameW), E(FindFirstFileW), E(FindNextFileW), E(GetFullPathNameW), E(GetLongPathNameW), E(GetVolumePathNameW), E(GetSystemDirectoryW), E(GetWindowsDirectoryW), E(GetTempPathW), E(GetVolumeInformationW), E(CancelIo), E(FindFirstChangeNotificationW), E(FindNextChangeNotification), E(FindCloseChangeNotification), E(EnumResourceNamesA), E(SetEnvironmentVariableA), E(GetEnvironmentVariableA),
     E(GetCurrentProcessId), E(GetCurrentThreadId), E(GetCurrentProcess), E(GetCurrentThread), E(GetTickCount),
     E(QueryPerformanceCounter), E(QueryPerformanceFrequency), E(GetSystemTimeAsFileTime), E(GetLocalTime),
     E(GetTimeZoneInformation), E(InterlockedCompareExchange), E(InterlockedExchange), E(InterlockedDecrement),
     E(VirtualAlloc), E(VirtualFree), E(GetProcessHeap), E(HeapFree), E(GlobalMemoryStatus), E(GetModuleHandleA),
     E(LoadLibraryA), E(FreeLibrary), E(GetProcAddress), E(GetModuleFileNameA), E(GetVersionExA),
     E(IsDebuggerPresent), E(SetErrorMode), E(SetUnhandledExceptionFilter), E(UnhandledExceptionFilter),
-    E(OutputDebugStringA), E(RaiseException), E(TerminateProcess), E(GetLastError), E(FormatMessageA),
+    E(OutputDebugStringA), E(RaiseException), E(RtlUnwind), E(TerminateProcess), E(GetLastError), E(FormatMessageA),
     E(CreateThread), E(ResumeThread), E(SuspendThread), E(SetThreadPriority), E(SetThreadAffinityMask),
     E(GetProcessAffinityMask), E(GetExitCodeThread), E(TerminateThread), E(ExitThread), E(Sleep),
     E(ConvertThreadToFiber), E(CreateFiber), E(SwitchToFiber), E(DeleteFiber), E(ConvertFiberToThread),

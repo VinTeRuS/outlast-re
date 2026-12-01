@@ -123,7 +123,7 @@ uint32_t ImportThunk(const char* dll, const char* name) {
         WF64(addr, HUGE_VAL);
     }
     if (strcmp(name, "_acmdln") == 0) {  // char* _acmdln: the command line the CRT parses
-        W32(addr, GuestStrdup("\"C:\\Game\\mafia2.exe\""));
+        W32(addr, GuestStrdup("\"C:\\Game\\OLGame.exe\""));
     }
     return addr;
 }
@@ -148,7 +148,7 @@ bool DispatchImport(Ctx* ctx, uint32_t target) {
         Fatal("unimplemented import %s!%s (called from %08x, args %08x %08x %08x %08x)", s.dll.c_str(),
               s.name.c_str(), R32(ctx->esp), Arg(ctx, 0), Arg(ctx, 1), Arg(ctx, 2), Arg(ctx, 3));
     }
-    // MAFIA2RE_TRACE_IMPORTS=<seconds>: every import call with its caller from that many seconds after the start
+    // OUTLASTRE_TRACE_IMPORTS=<seconds>: every import call with its caller from that many seconds after the start
     // (0: from the beginning; tracing slows the game down a lot), for following what the game is doing.
     // (the clock is read only while a trace is armed: this runs for every import call, 30 000 a frame)
     if (uint64_t until = g_trace_until_ns.load(std::memory_order_relaxed);
@@ -168,12 +168,12 @@ bool DispatchImport(Ctx* ctx, uint32_t target) {
         }
     }
     int slow = g_import_slow;
-    if (__builtin_expect(slow < 0, 0)) slow = g_import_slow = (getenv("MAFIA2RE_TRACE_IMPORTS") || ImportProfiling()) ? 1 : 0;
+    if (__builtin_expect(slow < 0, 0)) slow = g_import_slow = (getenv("OUTLASTRE_TRACE_IMPORTS") || ImportProfiling()) ? 1 : 0;
     if (__builtin_expect(!slow, 1)) {
         s.fn(ctx);
         return true;
     }
-    static const char* trace_env = getenv("MAFIA2RE_TRACE_IMPORTS");
+    static const char* trace_env = getenv("OUTLASTRE_TRACE_IMPORTS");
     static const auto trace_from = std::chrono::steady_clock::now() + std::chrono::seconds(trace_env ? atoi(trace_env) : 0);
     if (trace_env && std::chrono::steady_clock::now() >= trace_from)
         Log("import %s!%s from %08x arg0 %08x %08x %08x %08x", s.dll.c_str(), s.name.c_str(), R32(ctx->esp), Arg(ctx, 0), Arg(ctx, 1), Arg(ctx, 2), Arg(ctx, 3));

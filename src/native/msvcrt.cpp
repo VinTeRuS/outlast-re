@@ -880,7 +880,7 @@ C(__getmainargs) {
     static uint32_t argv = 0, envp = 0;
     if (!argv) {
         argv = HeapAlloc(8);
-        W32(argv, GuestStrdup("C:\\Game\\mafia2.exe"));
+        W32(argv, GuestStrdup("C:\\Game\\OLGame.exe"));
         W32(argv + 4, 0);
         envp = HeapAlloc(4);
         W32(envp, 0);

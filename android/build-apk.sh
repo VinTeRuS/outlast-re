@@ -11,8 +11,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SDK=${ANDROID_HOME:-$HOME/Android/Sdk}
 BUILD_TOOLS=${BUILD_TOOLS:-$SDK/build-tools/36.0.0}
 PLATFORM_JAR=${PLATFORM_JAR:-$SDK/platforms/android-35/android.jar}
-DEPS_ROOT=${DEPS_ROOT:-$HOME/mafia2-re-data/android-deps}
-TURNIP_ROOT=${TURNIP_ROOT:-$HOME/mafia2-re-data/android-turnip}
+DEPS_ROOT=${DEPS_ROOT:-$HOME/outlast-re-data/android-deps}
+TURNIP_ROOT=${TURNIP_ROOT:-$HOME/outlast-re-data/android-turnip}
 SDL_SRC=${SDL_SRC:-$HOME/proto-re-data/android-deps-src/SDL2}
 KEYSTORE=${KEYSTORE:-$HOME/.android/debug.keystore}
 ABIS=("${@:-arm64-v8a}")
@@ -23,14 +23,14 @@ mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/pkg"
 
 # Java: SDL's activity classes plus ours.
 javac --release 11 -encoding UTF-8 -nowarn -cp "$PLATFORM_JAR" -d "$OUT/classes" \
-    "$SDL_SRC"/android-project/app/src/main/java/org/libsdl/app/*.java "$ROOT"/android/java/com/mafia2re/game/*.java
+    "$SDL_SRC"/android-project/app/src/main/java/org/libsdl/app/*.java "$ROOT"/android/java/com/outlastre/game/*.java
 "$BUILD_TOOLS/d8" --release --min-api 26 --lib "$PLATFORM_JAR" --output "$OUT/dex" \
     $(find "$OUT/classes" -name '*.class')
 
 # Resources (launcher icon; tools/make_icon.py draws it).
 "$BUILD_TOOLS/aapt2" compile --dir "$ROOT/android/res" -o "$OUT/res.zip"
 # The original Mafia II icon from the user's own game folder replaces the drawn one (not stored in the repo).
-GAME_ICON_DIR=${MAFIA2RE_GAME:-$HOME/mafia2-re-data/game}
+GAME_ICON_DIR=${OUTLASTRE_GAME:-$HOME/outlast-re-data/game}
 GAME_RES=()
 if [ -e "$GAME_ICON_DIR/icon.ico" ]; then
     rm -rf "$OUT/res_game"
@@ -47,7 +47,7 @@ for abi in "${ABIS[@]}"; do
     cp "${LIBMAIN_DIR:-$ROOT/build/android/$abi}/libmain.so" "$DEPS_ROOT/$abi"/lib/lib{SDL2,dxvk_d3d9}.so "$OUT/pkg/lib/$abi/"
     # DXVK 1.9.2 (android/build-dxvk19.sh) for GPUs with only Vulkan 1.1: GameActivity.vulkan11Only loads it
     # instead of DXVK 2.x. DXVK19= leaves it out.
-    DXVK19=${DXVK19-$HOME/mafia2-re-data/android-deps-vk11}
+    DXVK19=${DXVK19-$HOME/outlast-re-data/android-deps-vk11}
     if [ -n "$DXVK19" ] && [ -e "$DXVK19/$abi/lib/libdxvk_d3d9.so" ]; then
         cp "$DXVK19/$abi/lib/libdxvk_d3d9.so" "$OUT/pkg/lib/$abi/libdxvk_d3d9_19.so"
     fi

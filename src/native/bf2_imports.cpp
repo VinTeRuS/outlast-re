@@ -119,10 +119,6 @@ F(VirtualProtect) {
     Return(c, 1, 4);
 }
 F(PeekNamedPipe) { Return(c, 0, 6); }
-F(RtlUnwind) {
-    Log("RtlUnwind called (SEH unwinding is not supported)");
-    Return(c, 0, 4);
-}
 F(GetCPInfo) {  // single-byte code pages only (the CRT asks for 1252/437 while setting up its ctype tables)
     uint32_t p = Arg(c, 1);
     W32(p, 1);
@@ -692,7 +688,7 @@ const ImportDef kBf2[] = {
     K(CompareStringA), K(GetWindowsDirectoryA), K(GetSystemDirectoryA), K(IsProcessorFeaturePresent), K(IsBadCodePtr),
     K(IsBadReadPtr), K(IsBadWritePtr), K(GetStringTypeA), K(GetEnvironmentStrings), K(FreeEnvironmentStringsA),
     K(HeapCreate), K(HeapDestroy), K(HeapSize), K(HeapReAlloc), K(SetStdHandle), K(SetHandleCount), K(LCMapStringA),
-    K(VirtualProtect), K(PeekNamedPipe), K(RtlUnwind), K(GetOEMCP), K(GetCPInfo), K(ExitProcess), K(GetDiskFreeSpaceA),
+    K(VirtualProtect), K(PeekNamedPipe), K(GetOEMCP), K(GetCPInfo), K(ExitProcess), K(GetDiskFreeSpaceA),
     K(GetUserDefaultLangID), K(lstrcpyA), K(FileTimeToSystemTime), K(FileTimeToLocalFileTime), K(GetDateFormatA),
     K(GetTimeFormatA), K(VerifyVersionInfoW), K(VerSetConditionMask), K(WriteProcessMemory), K(UnmapViewOfFile),
     K(MapViewOfFile), K(CreateFileMappingW), K(QueryDosDeviceW), K(GetLogicalDriveStringsW), K(EncodePointer),

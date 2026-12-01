@@ -445,6 +445,14 @@ void RecompSetjmpResume(Ctx* ctx, uint32_t guest_buf);
 /* longjmp(guest_buf, value): does not return. */
 void RecompLongjmp(Ctx* ctx, uint32_t guest_buf, uint32_t value) __attribute__((noreturn));
 
+/* ---- C++ exception landings (MSVC EH) ----
+ * A function that installs an EH registration with try blocks calls setjmp(*RecompEhPrepare(c, node)) right after the
+ * install; RecompEhResume (the CRT's _JumpToContinuation) longjmps there with the continuation address, and
+ * RecompEhLand tail-dispatches it (the registers come from the context, so the generated code just returns after). */
+jmp_buf* RecompEhPrepare(Ctx* ctx, uint32_t node);
+void RecompEhLand(Ctx* ctx, uint32_t node);
+void RecompEhResume(Ctx* ctx, uint32_t node, uint32_t target) __attribute__((noreturn));
+
 /* ---- host services provided by the embedding ---- */
 void RecompUnimplemented(Ctx* ctx, uint32_t va, const char* what);
 void RecompCpuid(Ctx* ctx);

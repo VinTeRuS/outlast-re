@@ -46,7 +46,7 @@ void Log(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
 #ifdef __ANDROID__
-    __android_log_vprint(ANDROID_LOG_INFO, "mafia2re", fmt, ap);
+    __android_log_vprint(ANDROID_LOG_INFO, "outlastre", fmt, ap);
 #else
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
@@ -73,7 +73,7 @@ struct sigaction g_old_actions[32];
 
 void CrashWrite(const char* text) {
 #ifdef __ANDROID__
-    __android_log_write(ANDROID_LOG_ERROR, "mafia2re", text);
+    __android_log_write(ANDROID_LOG_ERROR, "outlastre", text);
 #else
     write(2, text, strlen(text));
     write(2, "\n", 1);
@@ -164,8 +164,8 @@ void Fatal(const char* fmt, ...) {
 [[noreturn]] void StartupFailure(const char* what) {
     Log("startup failed: %s", what);
     VulkanDriverAbandon();
-    std::string msg = std::string(what) + "\n\nDetails are in mafia2-native.log.";
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Mafia II", msg.c_str(), nullptr);
+    std::string msg = std::string(what) + "\n\nDetails are in outlast-native.log.";
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Outlast", msg.c_str(), nullptr);
     _exit(1);
 }
 
@@ -283,7 +283,7 @@ void PinDxvkThreads() {
 using namespace native;
 
 #ifdef __ANDROID__
-// DXVK and FAudio report errors on stderr, which goes nowhere in an app: forward it to logcat (tag mafia2re-err).
+// DXVK and FAudio report errors on stderr, which goes nowhere in an app: forward it to logcat (tag outlastre-err).
 static void RedirectStderrToLogcat() {
     static int fds[2];
     if (pipe(fds) != 0) return;
@@ -295,7 +295,7 @@ static void RedirectStderrToLogcat() {
         for (ssize_t n; (n = read(fds[0], buf, sizeof(buf))) > 0;) {
             for (ssize_t i = 0; i < n; ++i) {
                 if (buf[i] == '\n') {
-                    __android_log_write(ANDROID_LOG_WARN, "mafia2re-err", line.c_str());
+                    __android_log_write(ANDROID_LOG_WARN, "outlastre-err", line.c_str());
                     line.clear();
                 } else {
                     line += buf[i];
@@ -308,26 +308,26 @@ static void RedirectStderrToLogcat() {
 
 // The port's credit. On Android the Java side hands over its own copy (SetupActivity.CREDIT); a build where either
 // was removed or changed does not start.
-constexpr const char* kCredit = "Mafia II Android port by VinTeRuS";
+constexpr const char* kCredit = "Outlast Android port by VinTeRuS";
 
 int main(int argc, char** argv) {
 #ifdef __ANDROID__
     RedirectStderrToLogcat();
     setenv("DXVK_LOG_LEVEL", "info", 0);
-    if (const char* credit = getenv("MAFIA2RE_CREDIT"); !credit || strcmp(credit, kCredit) != 0) {
+    if (const char* credit = getenv("OUTLASTRE_CREDIT"); !credit || strcmp(credit, kCredit) != 0) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kCredit,
-                                 "This build of the Mafia II Android port was modified: the author's credit is missing.\n"
+                                 "This build of the Outlast Android port was modified: the author's credit is missing.\n"
                                  "The port is made by VinTeRuS - patreon.com/cw/VinTeRuS",
                                  nullptr);
         return 1;
     }
 #endif
     // The game root: the folder with pc/ and edit/ (C:\Game for the guest).
-    g_game_dir = argc > 1 ? argv[1] : getenv("MAFIA2RE_GAME");
+    g_game_dir = argc > 1 ? argv[1] : getenv("OUTLASTRE_GAME");
 #ifdef __ANDROID__
-    // Logs, mafia2re.ini, saves (native_c) and the DXVK caches live in the app's external files folder
-    // (/sdcard/Android/data/com.mafia2re.game/files); the game is <that folder>/game unless SetupActivity found it
-    // elsewhere (MAFIA2RE_GAME).
+    // Logs, outlastre.ini, saves (native_c) and the DXVK caches live in the app's external files folder
+    // (/sdcard/Android/data/com.outlastre.game/files); the game is <that folder>/game unless SetupActivity found it
+    // elsewhere (OUTLASTRE_GAME).
     static std::string android_game;
     const char* base = SDL_AndroidGetExternalStoragePath();
     if (!base) {
@@ -350,7 +350,7 @@ int main(int argc, char** argv) {
         android_game = std::string(base) + "/game";
         g_game_dir = android_game.c_str();
     }
-    if (std::string exe = std::string(g_game_dir) + "/pc/mafia2.exe"; access(exe.c_str(), R_OK) != 0) {
+    if (std::string exe = std::string(g_game_dir) + "/Binaries/Win32/OLGame.exe"; access(exe.c_str(), R_OK) != 0) {
         std::string msg = "Cannot read " + exe + " (" + strerror(errno) + ").\nCopy the game files there.";
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kCredit, msg.c_str(), nullptr);
         return 1;
@@ -360,8 +360,8 @@ int main(int argc, char** argv) {
         fprintf(stderr, "usage: %s <game directory>\n", argv[0]);
         return 2;
     }
-    rename("mafia2-native.log", "mafia2-native.prev.log");  // the previous run's log survives one restart
-    g_log = fopen("mafia2-native.log", "w");
+    rename("outlast-native.log", "outlast-native.prev.log");  // the previous run's log survives one restart
+    g_log = fopen("outlast-native.log", "w");
     InstallCrashHandler();
     Log("%s - build %s %s", kCredit, __DATE__, __TIME__);
     InitGuestMemory();
@@ -396,7 +396,7 @@ int main(int argc, char** argv) {
 #endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) Fatal("SDL_Init: %s", SDL_GetError());
     // The window exists before the game asks for one: CreateWindowExW hands out this one (user32.cpp).
-    g_sdl_window = SDL_CreateWindow("Mafia II - port by VinTeRuS", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
+    g_sdl_window = SDL_CreateWindow("Outlast - port by VinTeRuS", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
                                     SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
 #ifdef __ANDROID__
                                         | SDL_WINDOW_FULLSCREEN
@@ -415,7 +415,7 @@ int main(int argc, char** argv) {
     InitClientSize(window_w, window_h);
     StartDebugConsole();
 
-    std::string exe = std::string(g_game_dir) + "/pc/mafia2.exe";
+    std::string exe = std::string(g_game_dir) + "/Binaries/Win32/OLGame.exe";
     if (!LoadImage(exe.c_str(), &g_engine, kEngineBase)) StartupFailure("Cannot load mafia2.exe.");
     // GOG's build still drives Steam interfaces through common.dll; their thiscall methods pop an unknown number of
     // argument dwords, which a generic stub cannot do. Steam integration is switched off (the flag the game itself checks).

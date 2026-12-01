@@ -117,10 +117,9 @@ bool LoadImage(const char* path, LoadedImage* out, uint32_t load_base = 0);
 // mafia2.exe sits at its preferred base: guest memory is a window of its own (kGuestBase), so nothing on the host
 // competes for low guest addresses, and the recompiled code is generated for that base (no --base).
 constexpr uint32_t kEngineBase = 0x00400000u;
-// PhysXCore.dll (preferred base) and NxCooking.dll (relocated) are recompiled as extra images; reserved at startup.
+// Extra images (CRT, PhysX, APEX, vorbis: g_extra in kernel32.cpp) live in one range reserved at startup.
 constexpr uint32_t kPhysxBase = 0x10000000u;
-constexpr uint32_t kNxCookingBase = 0x10300000u;
-constexpr uint32_t kExtraReserve = 0x00a00000u;  // 0x10000000..0x10a00000: PhysXCore, NxCooking, six APEX DLLs
+constexpr uint32_t kExtraReserve = 0x00c00000u;
 constexpr uint32_t kEngineReserve = 0x01e00000u;  // image (0x195d000 from 0x400000 = 0x1d5d000) rounded up; kept out of the arena
 uint32_t FindExport(const LoadedImage& image, const char* name);
 // Static TLS of the image (IMAGE_TLS_DIRECTORY, absolute addresses): every guest thread gets a copy of the template
@@ -142,7 +141,7 @@ uint32_t ExtraDllImport(const char* dll, const char* name);  // loader: bind an 
 extern const char* g_game_dir;
 extern const char* g_data_dir;  // Android: the app's external files folder; nullptr elsewhere
 
-// ---- settings (config.cpp): mafia2re.ini, overridden by MAFIA2RE_<KEY> environment variables ----
+// ---- settings (config.cpp): outlastre.ini, overridden by OUTLASTRE_<KEY> environment variables ----
 std::string Setting(const char* key, const char* def);
 int SettingInt(const char* key, int def);
 
@@ -163,6 +162,6 @@ void TraceWatch(uint32_t va, uint32_t addr);
 void TraceLog(uint32_t va);
 void DebugMouse(int x, int y, bool click);
 uint32_t MapVirtualKeyHost(uint32_t code, uint32_t type);
-std::string TraceDump(bool reset);  // kernel32.cpp (MAFIA2RE_DUMP_PATCHES)
+std::string TraceDump(bool reset);  // kernel32.cpp (OUTLASTRE_DUMP_PATCHES)
 
 }  // namespace native
