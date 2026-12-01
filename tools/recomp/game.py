@@ -1,0 +1,20 @@
+# Recompiler settings for Outlast (GOG 1.0a, OLGame.exe; sha256 in re/target.sha256), read by third_party/x86recomp.
+# Helper addresses from third_party/x86recomp/tools/find_helpers.py (reference: the Mafia II config).
+import os
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+IMAGE = os.environ.get("OUTLASTRE_EXE", "~/outlast-re-data/game/Binaries/Win32/OLGame.exe")
+FUNCTIONS_CSV = os.path.join(ROOT, "re", "functions.csv")
+EXTRA_FUNCTIONS = os.path.join(ROOT, "re", "extra_functions.txt")
+SETJMP_TARGETS = set()
+LONGJMP_TARGETS = set()
+SETJMP_IAT = {0x015b05a0}   # MSVCR100 _setjmp3
+LONGJMP_IAT = {0x015b059c}  # MSVCR100 longjmp
+INLINE_HELPERS = {0x01435000: "allmul", 0x014351b0: "chkstk16", 0x014351c6: "chkstk8", 0x014351e0: "chkstk",
+                  0x014353f0: "allshl", 0x01435500: "aullshr"}
+INLINE_IMPORTS = {}
+NATIVE_ALWAYS = True
+NATIVE_OVERRIDES = set()  # memcpy/memmove/memset are MSVCR100 imports here
+TRACE_HOOKS = True
+PRE_HOOKS = {}
+GATE_HOOKS = {}

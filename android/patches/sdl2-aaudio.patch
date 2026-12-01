@@ -1,0 +1,72 @@
+diff --git a/src/audio/aaudio/SDL_aaudio.c b/src/audio/aaudio/SDL_aaudio.c
+index 38d9616..1b5de95 100644
+--- a/src/audio/aaudio/SDL_aaudio.c
++++ b/src/audio/aaudio/SDL_aaudio.c
+@@ -48,6 +48,18 @@ static AAUDIO_Data ctx;
+ static SDL_AudioDevice *audioDevice = NULL;
+ static SDL_AudioDevice *captureDevice = NULL;
+ 
++/* AAudio's default buffer is about two hardware bursts (a few ms): a mixer thread that is late on a busy CPU
++   underruns it and the sound breaks up. Keep about three SDL periods queued instead. */
++static void aaudio_DeepenBuffer(AAudioStream *stream, int samples)
++{
++    int32_t want = 3 * samples, cap = ctx.AAudioStream_getBufferCapacityInFrames(stream);
++    if (cap > 0 && want > cap) {
++        want = cap;
++    }
++    ctx.AAudioStream_setBufferSizeInFrames(stream, want);
++    LOGI("AAudio buffer %d frames (capacity %d)", ctx.AAudioStream_getBufferSizeInFrames(stream), cap);
++}
++
+ static int aaudio_LoadFunctions(AAUDIO_Data *data)
+ {
+ #define SDL_PROC(ret, func, params)                                                             \
+@@ -143,6 +155,9 @@ static int aaudio_OpenDevice(_THIS, const char *devname)
+          this->spec.channels, (this->spec.format & 0x1000) ? "BE" : "LE", this->spec.samples);
+ 
+     SDL_CalculateAudioSpec(&this->spec);
++    if (!iscapture) {
++        aaudio_DeepenBuffer(private->stream, this->spec.samples);
++    }
+ 
+     /* Allocate mixing buffer */
+     if (!iscapture) {
+@@ -269,6 +284,10 @@ static int RebuildAAudioStream(SDL_AudioDevice *device)
+         }
+     }
+ 
++    if (!iscapture) {
++        aaudio_DeepenBuffer(hidden->stream, device->spec.samples);
++    }
++
+     res = ctx.AAudioStream_requestStart(hidden->stream);
+     if (res != AAUDIO_OK) {
+         LOGI("SDL Failed AAudioStream_requestStart %d iscapture:%d", res, iscapture);
+@@ -300,7 +319,8 @@ static void aaudio_PlayDevice(_THIS)
+ {
+     struct SDL_PrivateAudioData *private = this->hidden;
+     aaudio_result_t res;
+-    int64_t timeoutNanoseconds = 1 * 1000 * 1000; /* 8 ms */
++    /* Block until the whole buffer is queued: a short timeout drops the rest of a partial write. */
++    int64_t timeoutNanoseconds = 200 * 1000 * 1000;
+     res = ctx.AAudioStream_write(private->stream, private->mixbuf, private->mixlen / private->frame_size, timeoutNanoseconds);
+     if (res < 0) {
+         LOGI("%s : %s", __func__, ctx.AAudio_convertResultToText(res));
+diff --git a/src/audio/aaudio/SDL_aaudiofuncs.h b/src/audio/aaudio/SDL_aaudiofuncs.h
+index 0aa8139..24b7491 100644
+--- a/src/audio/aaudio/SDL_aaudiofuncs.h
++++ b/src/audio/aaudio/SDL_aaudiofuncs.h
+@@ -54,10 +54,10 @@ SDL_PROC(aaudio_stream_state_t, AAudioStream_getState, (AAudioStream * stream))
+ SDL_PROC_UNUSED(aaudio_result_t, AAudioStream_waitForStateChange, (AAudioStream * stream, aaudio_stream_state_t inputState, aaudio_stream_state_t *nextState, int64_t timeoutNanoseconds))
+ SDL_PROC(aaudio_result_t, AAudioStream_read, (AAudioStream * stream, void *buffer, int32_t numFrames, int64_t timeoutNanoseconds))
+ SDL_PROC(aaudio_result_t, AAudioStream_write, (AAudioStream * stream, const void *buffer, int32_t numFrames, int64_t timeoutNanoseconds))
+-SDL_PROC_UNUSED(aaudio_result_t, AAudioStream_setBufferSizeInFrames, (AAudioStream * stream, int32_t numFrames))
+-SDL_PROC_UNUSED(int32_t, AAudioStream_getBufferSizeInFrames, (AAudioStream * stream))
++SDL_PROC(aaudio_result_t, AAudioStream_setBufferSizeInFrames, (AAudioStream * stream, int32_t numFrames))
++SDL_PROC(int32_t, AAudioStream_getBufferSizeInFrames, (AAudioStream * stream))
+ SDL_PROC_UNUSED(int32_t, AAudioStream_getFramesPerBurst, (AAudioStream * stream))
+-SDL_PROC_UNUSED(int32_t, AAudioStream_getBufferCapacityInFrames, (AAudioStream * stream))
++SDL_PROC(int32_t, AAudioStream_getBufferCapacityInFrames, (AAudioStream * stream))
+ SDL_PROC_UNUSED(int32_t, AAudioStream_getFramesPerDataCallback, (AAudioStream * stream))
+ SDL_PROC(int32_t, AAudioStream_getXRunCount, (AAudioStream * stream))
+ SDL_PROC(int32_t, AAudioStream_getSampleRate, (AAudioStream * stream))
