@@ -400,10 +400,6 @@ F(MoveToEx) { Return(c, 1, 4); }
 // ---------------------------------------------------------------- ole32 / winmm
 F(CoInitialize) { Return(c, 0, 1); }
 F(CoUninitialize) { Return(c, 0, 0); }
-F(CoCreateInstance) {
-    if (Arg(c, 4)) W32(Arg(c, 4), 0);
-    Return(c, 0x80040154u, 5);  // REGDB_E_CLASSNOTREG
-}
 F(timeGetTime) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -703,7 +699,7 @@ const ImportDef kBf2[] = {
     G(SetBkMode), G(CreateDIBSection), G(CreateFontIndirectA), G(GdiFlush), G(GetDeviceGammaRamp), G(SetICMMode),
     G(SelectObject), G(GetStockObject), G(MoveToEx),
     {"ole32.dll", "CoInitialize", f_CoInitialize}, {"ole32.dll", "CoUninitialize", f_CoUninitialize},
-    {"ole32.dll", "CoCreateInstance", f_CoCreateInstance}, {"winmm.dll", "timeGetTime", f_timeGetTime},
+    {"winmm.dll", "timeGetTime", f_timeGetTime},
     {"dsound.dll", "#2", f_DirectSoundEnumerateA}, {"dsound.dll", "#7", f_DirectSoundCaptureEnumerateA},
     {"dsound.dll", "#12", f_DirectSoundCaptureCreate8},
     W(WSAStartup), W(WSACleanup), W(WSAGetLastError), W(socket), W(closesocket), W(bind), W(connect), W(listen),

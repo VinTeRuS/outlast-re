@@ -511,3 +511,17 @@ extern "C" void Native_78b238cc(Ctx* c) {
     c->ebx = node;
     RecompEhResume(c, node, target);
 }
+
+// _EH4_TransferToHandler (ecx = __except block, edx = frame ebp), every CRT copy: the CRT sets ebp, clears the other
+// registers and jumps into the middle of the function; here the jump lands in that function's host frame instead.
+// The registration __SEH_prolog4 installed sits at ebp - 0x10; the block itself restores esp from [ebp - 0x18].
+extern "C" void EhTransferToHandler(Ctx* c) {
+    using namespace native;
+    const uint32_t target = c->ecx;
+    c->ebp = c->edx;
+    c->esi = target;
+    c->eax = c->ebx = c->ecx = c->edx = c->edi = 0;
+    RecompEhResume(c, c->ebp - 0x10, target);
+}
+#define EH4_TRANSFER(va) extern "C" void Native_##va(Ctx* c) { EhTransferToHandler(c); }
+#include "eh4_natives.inc"

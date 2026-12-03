@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <sched.h>
+#include <sys/sysinfo.h>
 #include <signal.h>
 #include <ucontext.h>
 #include <unwind.h>
@@ -14,6 +15,7 @@
 #ifdef __ANDROID__
 #include <android/log.h>
 #include <jni.h>
+#include <sys/system_properties.h>
 #endif
 
 #include <algorithm>
@@ -39,25 +41,49 @@ const char* g_data_dir = nullptr;  // Android: the app's external files folder (
 namespace {
 std::mutex g_log_mutex;
 FILE* g_log = nullptr;
+
+// The lines a crash report repeats: the last engine log lines (UE3's Launch.log is mirrored as "ue3:"), the last
+// exception texts and the GPU/driver lines. Fixed buffers: the crash handler reads them without the lock.
+template <int N>
+struct Ring {
+    char line[N][320];
+    unsigned count = 0;
+    void Add(const char* s) {
+        snprintf(line[count++ % N], sizeof line[0], "%.*s", int(sizeof line[0]) - 1, s);
+    }
+    template <typename F>
+    void Each(F f) const {
+        for (unsigned i = count > N ? count - N : 0; i < count; ++i) f(line[i % N]);
+    }
+};
+Ring<50> g_ue3_ring;
+Ring<8> g_exc_ring;
+Ring<8> g_gpu_ring;
+char g_device_line[512] = "crash: device unknown";
 }  // namespace
 
 void Log(const char* fmt, ...) {
-    std::lock_guard<std::mutex> lock(g_log_mutex);
+    char buf[2304];
     va_list ap;
     va_start(ap, fmt);
-#ifdef __ANDROID__
-    __android_log_vprint(ANDROID_LOG_INFO, "outlastre", fmt, ap);
-#else
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
-#endif
+    vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+#ifdef __ANDROID__
+    __android_log_write(ANDROID_LOG_INFO, "outlastre", buf);
+#else
+    fprintf(stderr, "%s\n", buf);
+#endif
     if (g_log) {
-        va_start(ap, fmt);
-        vfprintf(g_log, fmt, ap);
-        va_end(ap);
-        fputc('\n', g_log);
+        fprintf(g_log, "%s\n", buf);
         fflush(g_log);
+    }
+    if (!strncmp(buf, "ue3:", 4)) {
+        g_ue3_ring.Add(buf);
+    } else if (strstr(buf, "xception") || strstr(buf, "what():") || strstr(buf, "thrown text")) {
+        g_exc_ring.Add(buf);
+    } else if (!strncmp(buf, "vulkan: ", 8) && !strstr(buf, "extensions") && !strstr(buf, "logcat")) {
+        g_gpu_ring.Add(buf);
     }
 }
 
@@ -90,9 +116,12 @@ void DescribeAddress(char* out, size_t size, const char* what, uintptr_t address
     Dl_info info{};
     if (address && dladdr(reinterpret_cast<void*>(address), &info) && info.dli_fname) {
         const char* lib = strrchr(info.dli_fname, '/');
-        snprintf(out, size, "crash: %s %#lx = %s+%#lx (%s)", what, (unsigned long)address, lib ? lib + 1 : info.dli_fname,
+        // Recompiled functions are named f_<guest address>: tools/syms.py gives the engine function for it. The module
+        // offset also works with addr2line on the unstripped libmain.so.
+        snprintf(out, size, "crash: %s %#lx = %s+%#lx (%s+%#lx)", what, (unsigned long)address, lib ? lib + 1 : info.dli_fname,
                  (unsigned long)(address - reinterpret_cast<uintptr_t>(info.dli_fbase)),
-                 info.dli_sname ? info.dli_sname : "?");
+                 info.dli_sname ? info.dli_sname : "?",
+                 info.dli_saddr ? (unsigned long)(address - reinterpret_cast<uintptr_t>(info.dli_saddr)) : 0ul);
     } else {
         snprintf(out, size, "crash: %s %#lx", what, (unsigned long)address);
     }
@@ -119,7 +148,8 @@ void OnCrash(int sig, siginfo_t* info, void* context) {
         char* line;
         size_t size;
         int depth;
-    } walk = {line, sizeof(line), 0};
+        char guest[24];  // the innermost recompiled engine function on the stack
+    } walk = {line, sizeof(line), 0, ""};
     _Unwind_Backtrace(
         [](_Unwind_Context* ctx, void* arg) -> _Unwind_Reason_Code {
             auto* w = static_cast<Walk*>(arg);
@@ -129,9 +159,20 @@ void OnCrash(int sig, siginfo_t* info, void* context) {
             snprintf(what, sizeof(what), "#%02d", w->depth++);
             DescribeAddress(w->line, w->size, what, pc);
             CrashWrite(w->line);
+            Dl_info info{};
+            if (!w->guest[0] && dladdr(reinterpret_cast<void*>(pc), &info) && info.dli_sname && !strncmp(info.dli_sname, "f_", 2))
+                snprintf(w->guest, sizeof w->guest, "%s", info.dli_sname);
             return _URC_NO_REASON;
         },
         &walk);
+    snprintf(line, sizeof(line), "crash: guest function %s (tools/syms.py f_<va> gives its name)", walk.guest[0] ? walk.guest : "none on the stack");
+    CrashWrite(line);
+    CrashWrite(g_device_line);
+    g_gpu_ring.Each([](const char* s) { CrashWrite(s); });
+    g_exc_ring.Each([](const char* s) { CrashWrite(s); });
+    CrashWrite("crash: last engine log lines:");
+    g_ue3_ring.Each([](const char* s) { CrashWrite(s); });
+    CrashWrite("crash: end of report");
     sigaction(sig, &g_old_actions[sig], nullptr);
     if (info->si_code <= 0) raise(sig);  // sent by kill/tgkill/abort: deliver again; a real fault re-runs on return
 }
@@ -282,6 +323,44 @@ void PinDxvkThreads() {
 
 using namespace native;
 
+// First lines of every log: what a bug report needs about the phone. The GPU and driver lines follow from
+// SelectVulkanDriver ("vulkan: ..."); a crash report repeats both.
+static void LogHeader() {
+    char dev[400];
+    struct sysinfo si{};
+    const unsigned long long ram_mb = sysinfo(&si) == 0 ? (unsigned long long)si.totalram * si.mem_unit >> 20 : 0;
+#ifdef __ANDROID__
+    char mfr[PROP_VALUE_MAX] = "", model[PROP_VALUE_MAX] = "", rel[PROP_VALUE_MAX] = "", sdk[PROP_VALUE_MAX] = "",
+         soc[PROP_VALUE_MAX] = "", board[PROP_VALUE_MAX] = "", abi[PROP_VALUE_MAX] = "";
+    __system_property_get("ro.product.manufacturer", mfr);
+    __system_property_get("ro.product.model", model);
+    __system_property_get("ro.build.version.release", rel);
+    __system_property_get("ro.build.version.sdk", sdk);
+    __system_property_get("ro.soc.model", soc);
+    __system_property_get("ro.board.platform", board);
+    __system_property_get("ro.product.cpu.abi", abi);
+    snprintf(dev, sizeof dev, "%s %s, Android %s (API %s), SoC %s / %s, %s, %d cpus, RAM %llu MB", mfr, model, rel, sdk, soc, board,
+             abi, int(sysconf(_SC_NPROCESSORS_ONLN)), ram_mb);
+#else
+    snprintf(dev, sizeof dev, "desktop, %d cpus, RAM %llu MB", int(sysconf(_SC_NPROCESSORS_ONLN)), ram_mb);
+#endif
+    Log("device: %s", dev);
+    snprintf(g_device_line, sizeof g_device_line, "crash: device: %s", dev);
+    // The settings in effect: outlastre.ini as written, then the environment overrides.
+    bool any = false;
+    if (FILE* f = fopen("outlastre.ini", "r")) {
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (line[0] && line[0] != '#' && line[0] != ';') Log("settings: %s", line), any = true;
+        }
+        fclose(f);
+    }
+    for (char** e = environ; *e; ++e)
+        if (!strncmp(*e, "OUTLASTRE_", 10) && strncmp(*e, "OUTLASTRE_CREDIT", 16)) Log("settings (env): %s", *e), any = true;
+    if (!any) Log("settings: none (defaults)");
+}
+
 #ifdef __ANDROID__
 // DXVK and FAudio report errors on stderr, which goes nowhere in an app: forward it to logcat (tag outlastre-err).
 static void RedirectStderrToLogcat() {
@@ -364,6 +443,7 @@ int main(int argc, char** argv) {
     g_log = fopen("outlast-native.log", "w");
     InstallCrashHandler();
     Log("%s - build %s %s", kCredit, __DATE__, __TIME__);
+    LogHeader();
     InitGuestMemory();
     if (!PageAlloc(kExtraReserve, kPhysxBase)) Fatal("cannot reserve the PhysX address range");
     GuestThread* main_thread = AttachThread(1u << 20);  // the exe's SizeOfStackReserve
@@ -416,10 +496,7 @@ int main(int argc, char** argv) {
     StartDebugConsole();
 
     std::string exe = std::string(g_game_dir) + "/Binaries/Win32/OLGame.exe";
-    if (!LoadImage(exe.c_str(), &g_engine, kEngineBase)) StartupFailure("Cannot load mafia2.exe.");
-    // GOG's build still drives Steam interfaces through common.dll; their thiscall methods pop an unknown number of
-    // argument dwords, which a generic stub cannot do. Steam integration is switched off (the flag the game itself checks).
-    W8(0x01a95fecu, 0);
+    if (!LoadImage(exe.c_str(), &g_engine, kEngineBase)) StartupFailure("Cannot load OLGame.exe.");
     g_engine_lo = g_engine.base;
     g_engine_hi = g_engine.base + g_engine.size;
     SetupStaticTls(main_thread);  // the main thread was attached before the exe (and its TLS template) existed

@@ -3,6 +3,7 @@
 // Guest objects are 16-byte blocks: [0] guest vtable (import thunks), [4] index into g_objects.
 #include <F3DAudio.h>
 #include <FAPOFX.h>
+#include <FAudioFX.h>
 #include <FAudio.h>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -224,12 +225,16 @@ struct Chain {
     FAudioEffectChain* Get(uint32_t guest) {
         if (!guest) return nullptr;
         uint32_t n = R32(guest), d = R32(guest + 4);
-        list.resize(n);
+        list.clear();
         for (uint32_t i = 0; i < n; ++i) {
-            Object* o = R32(d + 12 * i) ? Obj(R32(d + 12 * i)) : nullptr;
-            list[i] = {o ? o->fapo : nullptr, int32_t(R32(d + 12 * i + 4)), R32(d + 12 * i + 8)};
+            const uint32_t e = R32(d + 12 * i);
+            // shortcut: effects the game implements itself (not CreateFX/reverb) are dropped, their DSP runs in guest code
+            // on 32-bit buffers; wrap them in an FAPO with guest scratch buffers if the missing effect is audible.
+            if (!e || R32(e) != g_vtables[kXapo]) continue;
+            list.push_back({Obj(e)->fapo, int32_t(R32(d + 12 * i + 4)), R32(d + 12 * i + 8)});
         }
-        chain.EffectCount = n;
+        if (list.empty()) return nullptr;
+        chain.EffectCount = uint32_t(list.size());
         chain.pEffectDescriptors = list.data();
         return &chain;
     }
@@ -553,6 +558,9 @@ void InitVtables() {
 // {5a508685-a254-4fba-9b82-9a24b00306af} CLSID_XAudio2 and {db05ea35-0329-4d4b-a53a-6dead03d3852} CLSID_XAudio2_Debug.
 const uint8_t kClsidXAudio2[16] = {0x85, 0x86, 0x50, 0x5a, 0x54, 0xa2, 0xba, 0x4f,
                                    0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf};
+// {6a93130e-1d53-41d1-a9cf-e758800bb179} CLSID_AudioReverb (2.7)
+const uint8_t kClsidAudioReverb[16] = {0x0e, 0x13, 0x93, 0x6a, 0x53, 0x1d, 0xd1, 0x41,
+                                       0xa9, 0xcf, 0xe7, 0x58, 0x80, 0x0b, 0xb1, 0x79};
 const uint8_t kClsidXAudio2Debug[16] = {0x35, 0xea, 0x05, 0xdb, 0x29, 0x03, 0x4b, 0x4d,
                                         0xa5, 0x3a, 0x6d, 0xea, 0xd0, 0x3d, 0x38, 0x52};
 
@@ -636,12 +644,25 @@ void XapofxCreateFX(Ctx* c) {
 
 // CoCreateInstance hook (misc.cpp): true when `clsid` is XAudio2 2.7; *hr and *out receive the result.
 bool CreateXAudio2(uint32_t clsid, uint32_t out, uint32_t* hr) {
+    if (memcmp(Ptr<void>(clsid), kClsidAudioReverb, 16) == 0) {  // XAudio2CreateReverb: an XAPO the game puts in a submix
+        InitVtables();
+        FAPO* fx = nullptr;
+        *hr = FAudioCreateReverb(&fx, 0);
+        W32(out, 0);
+        if (*hr == 0) {
+            auto* o = new Object(kXapo);
+            o->fapo = fx;
+            W32(out, NewGuest(o));
+        }
+        return true;
+    }
     if (memcmp(Ptr<void>(clsid), kClsidXAudio2, 16) != 0 && memcmp(Ptr<void>(clsid), kClsidXAudio2Debug, 16) != 0) {
         return false;
     }
     InitVtables();
     FAudio* audio = nullptr;
-    if (FAudioCOMConstructEXT(&audio, 7) != 0) {
+    if (uint32_t r = FAudioCOMConstructEXT(&audio, 7); r != 0) {
+        Log("xaudio2: FAudioCOMConstructEXT failed %x", r);
         *hr = kE_Fail;
         W32(out, 0);
         return true;

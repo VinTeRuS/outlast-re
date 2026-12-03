@@ -9,5 +9,5 @@ TABLE_SUFFIX = "_apex_clothing_x86"
 INLINE_HELPERS = {0x10044630: 'allmul', 0x10055f70: 'aullshr', 0x100560f0: 'chkstk16', 0x10056106: 'chkstk8', 0x100568f0: 'chkstk'}
 JUMP_TABLES = {}
 NATIVE_ALWAYS = True
-NATIVE_OVERRIDES = {0x10039370, 0x10044710}  # memcpy/memmove: host memmove (game_imports.cpp)
+NATIVE_OVERRIDES = {0x10039370, 0x10044710, 0x1004b09d}  # memcpy/memmove: host memmove (game_imports.cpp)
 TRACE_HOOKS = True

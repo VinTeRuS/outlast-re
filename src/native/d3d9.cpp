@@ -1391,6 +1391,7 @@ M(IDirect3DDevice9, Present) {
 #endif
     RtLog();
     uint64_t frame = g_frames.fetch_add(1, std::memory_order_relaxed) + 1;  // the watchdog's frame counter (main.cpp)
+    SetGameTickThread();  // the presenting thread is the one the stall watch follows (no Hook_GameTick in UE3)
     ApiLog(frame);
     // ADPF: how long this frame's work took (from the end of the previous Present to now, before any pacing sleep).
     {

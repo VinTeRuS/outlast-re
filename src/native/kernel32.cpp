@@ -777,6 +777,22 @@ void LogCxxThrow(Ctx* c) {
     if (type && strcmp(Str(type + 8), ".PA_W") == 0 && R32(obj)) Log("  thrown text: %s", WideToUtf8(R32(obj)).c_str());
 }
 
+// Windows calls every handler with a registration of its own on top of the chain (the nested-exception frame), and
+// the CRT counts on it: _JumpToContinuation starts by unlinking "NT's frame". `frame` is 8 bytes of scratch for it.
+void NestedHandler(Ctx* c) { Return(c, 1); }  // cdecl, ExceptionContinueSearch
+uint32_t CallHandler(Ctx* c, uint32_t node, uint32_t frame, std::initializer_list<uint32_t> args) {
+    static const uint32_t nested = ImportThunk("ntdll.dll", "__port_nested_handler");
+    if (R32(node + 4) == nested) return 1;  // an outer dispatch's own frame (RtlUnwind walks over it): search on
+    W32(frame, R32(c->fs_base));
+    W32(frame + 4, nested);
+    W32(c->fs_base, frame);
+    const uint32_t r = GuestCallFrom(c, R32(node + 4), args);
+    if (R32(c->fs_base) == frame) W32(c->fs_base, R32(frame));
+    return r;
+}
+const ImportDef kNested[] = {{"ntdll.dll", "__port_nested_handler", NestedHandler}};
+ImportRegistrar g_nested(kNested);
+
 // Returns true when a handler resumed execution (ExceptionContinueExecution): the caller's return was set up.
 bool DispatchSeh(Ctx* c, uint32_t code) {
     const uint32_t saved_esp = c->esp, flags = Arg(c, 1), nargs = std::min(Arg(c, 2), 15u), args = Arg(c, 3);
@@ -795,7 +811,12 @@ bool DispatchSeh(Ctx* c, uint32_t code) {
     bool resumed = false;
     for (uint32_t node = R32(c->fs_base); node && node != kChainEnd;) {
         const uint32_t next = R32(node);
-        const uint32_t r = GuestCallFrom(c, R32(node + 4), {rec, node, ctxr, disp});
+        static const bool trace = getenv("OUTLASTRE_TRACE_SEH") != nullptr;
+        static std::atomic<int> traced{0};
+        const bool t = trace && traced++ < 400;
+        if (t) Log("seh: exc %08x node %08x handler %08x state %d", code, node, R32(node + 4), int32_t(R32(node + 8)));
+        const uint32_t r = CallHandler(c, node, disp + 0x40, {rec, node, ctxr, disp});
+        if (t) Log("seh:   node %08x -> %u", node, r);
         if (r == 0) {  // ExceptionContinueExecution
             if (flags & 1) Fatal("SEH handler %08x continued a noncontinuable exception %08x", R32(node + 4), code);
             resumed = true;
@@ -822,7 +843,7 @@ K(RtlUnwind) {
     W32(ctxr + 0xb4, c->ebp); W32(ctxr + 0xc4, saved_esp + 20);
     c->esp = scratch - 32;
     for (uint32_t node; (node = R32(c->fs_base)) && node != kChainEnd && node != target;) {
-        GuestCallFrom(c, R32(node + 4), {rec, node, ctxr, disp});
+        CallHandler(c, node, disp + 0x40, {rec, node, ctxr, disp});
         W32(c->fs_base, R32(node));  // unlink after the handler, as Wine does
     }
     c->esp = saved_esp;
@@ -1416,6 +1437,21 @@ K(WriteFile) {
     }
     if (out) W32(out, uint32_t(r));
     if (ov) CompleteOverlapped(ov, uint32_t(r));
+    // The engine's own log (UE3 Launch.log, UTF-16 or ANSI) goes into ours too: one file with everything, and it
+    // survives a crash (the engine buffers its file)
+    const std::string& p = f->win_path;
+    if (r > 0 && p.size() > 11 && strcasecmp(p.c_str() + p.size() - 11, "\\Launch.log") == 0) {
+        const bool wide = r >= 2 && R8(buf + 1) == 0;
+        std::string text = wide ? WideToUtf8(buf, int32_t(r / 2)) : std::string(Str(buf), size_t(r));
+        for (size_t a = 0, b; a < text.size(); a = b + 1) {
+            b = text.find('\n', a);
+            if (b == std::string::npos) b = text.size();
+            std::string line = text.substr(a, b - a);
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\0')) line.pop_back();
+            if (line.size() >= 3 && (uint8_t)line[0] == 0xef) line.erase(0, 3);  // BOM
+            if (!line.empty()) Log("ue3: %s", line.c_str());
+        }
+    }
     Return(c, 1, 5);
 }
 K(SetFilePointer) {

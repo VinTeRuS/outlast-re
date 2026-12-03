@@ -44,7 +44,7 @@ fi
 cp "$OUT/dex/classes.dex" "$OUT/pkg/"
 for abi in "${ABIS[@]}"; do
     mkdir -p "$OUT/pkg/lib/$abi"
-    cp "${LIBMAIN_DIR:-$ROOT/build/android/$abi}/libmain.so" "$DEPS_ROOT/$abi"/lib/lib{SDL2,dxvk_d3d9}.so "$OUT/pkg/lib/$abi/"
+    cp "${LIBMAIN_DIR:-$ROOT/build/android/$abi}/libmain.so" "$DEPS_ROOT/$abi"/lib/lib{SDL2,dxvk_d3d9,FAudio}.so "$OUT/pkg/lib/$abi/"
     # DXVK 1.9.2 (android/build-dxvk19.sh) for GPUs with only Vulkan 1.1: GameActivity.vulkan11Only loads it
     # instead of DXVK 2.x. DXVK19= leaves it out.
     DXVK19=${DXVK19-$HOME/outlast-re-data/android-deps-vk11}

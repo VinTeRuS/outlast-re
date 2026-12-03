@@ -76,7 +76,7 @@ endif
 
 SRCS := main.cpp memory.cpp loader.cpp imports.cpp runtime.cpp thread.cpp kernel32.cpp msvcrt.cpp user32.cpp \
         advapi32.cpp misc.cpp d3d9.cpp input.cpp dinput.cpp gamepad.cpp config.cpp watchdog.cpp vulkan_driver.cpp \
-        perf_hint.cpp stubs.cpp dsound.cpp profiler.cpp bf2_imports.cpp game_imports.cpp bink.cpp debug.cpp autoplay.cpp ol_imports.cpp xaudio2.cpp
+        perf_hint.cpp stubs.cpp dsound.cpp profiler.cpp bf2_imports.cpp game_imports.cpp bink.cpp debug.cpp autoplay.cpp ol_imports.cpp xaudio2.cpp ue3_config.cpp
 EXTRA_IMAGES := physxcore physxcooking physxloader physxextensions nxcharacter apexframework_x86 apex_clothing_x86 apex_destructible_x86 libogg libvorbisfile libvorbis msvcr100 msvcp100
 GEN := $(wildcard $(RECOMP_DIR)/*.c)
 GENX := $(foreach i,$(EXTRA_IMAGES),$(wildcard ../../build/recomp/$(i)/*.c))

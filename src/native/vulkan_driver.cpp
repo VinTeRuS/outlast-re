@@ -63,7 +63,7 @@ uint32_t SystemDriverApi(std::string& device) {
     } else {
         unlink("dxvk19_auto");
     }
-    Log("%s", report.c_str());
+    Log("vulkan: %s", report.c_str());
     return device.empty() ? 0 : api;
 }
 
@@ -206,7 +206,7 @@ bool TurnipWorksInChild(const Driver& d) {
         Log("vulkan: %s test hung", d.file.c_str());
         return false;
     }
-    if (!report.empty()) Log("%s (test process)", report.c_str());
+    if (!report.empty()) Log("vulkan: %s (test process)", report.c_str());
     if (WIFSIGNALED(status)) {
         Log("vulkan: %s test crashed (signal %d)", d.file.c_str(), WTERMSIG(status));
         LogChildLogcat(pid);
@@ -358,7 +358,7 @@ void SelectVulkanDriver() {
         if (!TurnipWorksInChild(d)) continue;
         std::string report;
         gipa = LoadTurnip(d, device, report);
-        Log("%s (%s)", report.c_str(), d.custom ? "the user's driver" : d.file.c_str());
+        Log("vulkan: %s (%s)", report.c_str(), d.custom ? "the user's driver" : d.file.c_str());
         break;  // a second driver in this process after a failed load is not worth the risk
     }
     if (!gipa) {

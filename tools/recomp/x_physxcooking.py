@@ -9,5 +9,5 @@ TABLE_SUFFIX = "_physxcooking"
 INLINE_HELPERS = {0x1000fc70: 'chkstk', 0x100105a0: 'chkstk16', 0x100105b6: 'chkstk8', 0x10010bf0: 'aullshr', 0x10012ff0: 'allmul'}
 JUMP_TABLES = {}
 NATIVE_ALWAYS = True
-NATIVE_OVERRIDES = {0x10005dd0, 0x1000b7b0}  # memcpy/memmove: host memmove (game_imports.cpp)
+NATIVE_OVERRIDES = {0x10005dd0, 0x1000a389, 0x1000b7b0}  # memcpy/memmove: host memmove (game_imports.cpp)
 TRACE_HOOKS = True

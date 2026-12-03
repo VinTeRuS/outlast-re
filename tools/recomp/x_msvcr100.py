@@ -9,5 +9,5 @@ TABLE_SUFFIX = "_msvcr100"
 INLINE_HELPERS = {0x78ab60b0: 'chkstk', 0x78ab60e0: 'chkstk16', 0x78ab60f6: 'chkstk8', 0x78ac5dc0: 'allmul', 0x78ac81c0: 'allshl', 0x78ac8290: 'aullshr'}
 JUMP_TABLES = {}
 NATIVE_ALWAYS = True
-NATIVE_OVERRIDES = {0x78aa1e80, 0x78aa2300, 0x78b238cc}  # memcpy/memmove: host memmove; _JumpToContinuation (game_imports.cpp)
+NATIVE_OVERRIDES = {0x78aa1e80, 0x78aa2300, 0x78aa2f59, 0x78b238cc}  # memcpy/memmove: host memmove (game_imports.cpp)
 TRACE_HOOKS = True

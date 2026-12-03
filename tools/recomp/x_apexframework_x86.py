@@ -9,5 +9,5 @@ TABLE_SUFFIX = "_apexframework_x86"
 INLINE_HELPERS = {0x100a6e20: 'allmul', 0x100b1430: 'chkstk', 0x100ba860: 'chkstk16', 0x100ba876: 'chkstk8', 0x100bb4c0: 'aullshr'}
 JUMP_TABLES = {}
 NATIVE_ALWAYS = True
-NATIVE_OVERRIDES = {0x1009acc0, 0x100a4ac0}  # memcpy/memmove: host memmove (game_imports.cpp)
+NATIVE_OVERRIDES = {0x1009acc0, 0x100a4189, 0x100a4ac0}  # memcpy/memmove: host memmove (game_imports.cpp)
 TRACE_HOOKS = True

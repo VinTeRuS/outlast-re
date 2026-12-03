@@ -9,5 +9,5 @@ TABLE_SUFFIX = "_physxextensions"
 INLINE_HELPERS = {0x100154c0: 'aullshr', 0x100169b0: 'chkstk', 0x10019500: 'allmul', 0x10019550: 'chkstk16', 0x10019566: 'chkstk8'}
 JUMP_TABLES = {}
 NATIVE_ALWAYS = True
-NATIVE_OVERRIDES = {0x1000c4b0, 0x10014d60}  # memcpy/memmove: host memmove (game_imports.cpp)
+NATIVE_OVERRIDES = {0x1000c4b0, 0x100128a1, 0x10014d60}  # memcpy/memmove: host memmove (game_imports.cpp)
 TRACE_HOOKS = True

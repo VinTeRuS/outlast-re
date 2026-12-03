@@ -181,6 +181,8 @@ void SetPaintPending(uint32_t hwnd, bool pending) {
 }
 // OUTLASTRE_TRACE_MESSAGES=1: a histogram of dispatched messages every 5000 dispatches, and the PeekMessage calls.
 const bool g_trace_messages = getenv("OUTLASTRE_TRACE_MESSAGES") != nullptr;
+thread_local bool tl_window_thread = false;  // this thread created a window (its messages are ours)
+std::atomic<bool> g_window_thread_known{false};
 std::map<uint32_t, uint32_t> g_msg_counts;
 uint64_t g_peeks = 0, g_peek_hits = 0;
 std::map<uint32_t, uint32_t> g_window_parent;
@@ -253,22 +255,28 @@ void RunScript() {
     if (script.empty()) return;
     uint64_t frame = g_frames.load(std::memory_order_relaxed);
     if (frame == last) return;
+    if (frame % 500 == 0) Log("script: message pump at frame %llu, queue %zu", (unsigned long long)frame, g_queue.size());
     last = frame;
-    for (const Scripted& s : script) {
+    // Each step fires once, at the first message pump at or after its frame: the game does not pump every frame.
+    static std::vector<int> done(script.size(), 0);
+    for (size_t k = 0; k < script.size(); ++k) {
+        const Scripted& s = script[k];
+        if (frame < s.frame) continue;
+        const uint64_t t = frame - s.frame;
         if (s.key != SDL_SCANCODE_UNKNOWN) {
-            if (frame == s.frame) InjectKey(s.key, true);
-            if (frame == s.frame + 5) InjectKey(s.key, false);
-        } else if (frame >= s.frame && frame <= s.frame + 30) {
+            if (done[k] == 0) InjectKey(s.key, true), done[k] = 1, Log("script: frame %llu key %d down", (unsigned long long)frame, int(s.key));
+            else if (done[k] == 1 && t >= 5) InjectKey(s.key, false), done[k] = 2;
+        } else if (done[k] < 4) {
             // Hover first, press 10 frames later, release 10 frames after that (the UI reacts per frame).
             uint32_t lp = uint32_t(s.y) << 16 | uint32_t(s.x & 0xffff);
             g_script_mouse.active = true;
             g_script_mouse.x = s.x;
             g_script_mouse.y = s.y;
-            uint64_t t = frame - s.frame;
-            g_script_mouse.down = t >= 10 && t < 20;
-            if (t == 0 || t == 5) Post(kMainWindow, 0x0200, 0, lp);    // WM_MOUSEMOVE
-            if (t == 10) Post(kMainWindow, 0x0201, 1, lp);             // WM_LBUTTONDOWN
-            if (t == 20) Post(kMainWindow, 0x0202, 0, lp);             // WM_LBUTTONUP
+            if (done[k] == 0) Post(kMainWindow, 0x0200, 0, lp), done[k] = 1;                        // WM_MOUSEMOVE
+            else if (done[k] == 1 && t >= 10) Post(kMainWindow, 0x0201, 1, lp), done[k] = 2;        // WM_LBUTTONDOWN
+            else if (done[k] == 2 && t >= 20) Post(kMainWindow, 0x0202, 0, lp), done[k] = 3;        // WM_LBUTTONUP
+            else if (done[k] == 3 && t >= 30) done[k] = 4;
+            g_script_mouse.down = done[k] == 2;
         }
     }
 }
@@ -363,13 +371,26 @@ U(RegisterClassA) {
     Return(c, AddClass(n, R32(wc + 4)), 1);
 }
 U(CreateWindowExW) {
+    tl_window_thread = true;
+    g_window_thread_known = true;
     uint32_t r = CreateWindowCommon(Arg(c, 0), ClassName(Arg(c, 1)), Arg(c, 2), Arg(c, 3), int32_t(Arg(c, 4)),
                                     int32_t(Arg(c, 5)), int32_t(Arg(c, 6)), int32_t(Arg(c, 7)), Arg(c, 8), Arg(c, 9),
                                     Arg(c, 10), Arg(c, 11));
+    if (r == kMainWindow) {  // Windows activates a new top-level window; without a window manager SDL never says so
+        Post(kMainWindow, kWmActivateApp, 1, 0);
+        Post(kMainWindow, kWmActivate, 1, 0);
+        Post(kMainWindow, kWmSetFocus, 0, 0);
+    }
     Return(c, r, 12);
 }
 // PeekMessage(MSG*, hwnd, min, max, remove): MSG = hwnd, message, wParam, lParam, time, pt.
 void PeekCommon(Ctx* c) {
+    // Window messages belong to the thread that created the window, as on Windows: another thread's GetMessage loop
+    // (UE3 has one) must not eat the main window's input. Other threads have no messages of their own here.
+    if (g_window_thread_known && !tl_window_thread) {
+        Return(c, 0, 5);
+        return;
+    }
     PumpSdl();
     ++g_peeks;
     if (g_trace_messages && (g_peeks % 200000) == 0)
@@ -387,6 +408,9 @@ void PeekCommon(Ctx* c) {
         W32(out + 16, uint32_t(SDL_GetTicks()));
         W32(out + 20, 0);
         W32(out + 24, 0);
+        if (g_trace_messages && it->message >= 0x100 && it->message <= 0x20e)
+            Log("peek %04x remove %d filter %x-%x hwnd %08x, caller %08x", it->message, int(remove), filter_lo, filter_hi,
+                Arg(c, 1), R32(c->esp));
         if (remove) g_queue.erase(it);
         ++g_peek_hits;
         Return(c, 1, 5);
@@ -421,6 +445,8 @@ U(DispatchMessageW) {
         Log("messages (peeks %llu, hits %llu):%s", (unsigned long long)g_peeks, (unsigned long long)g_peek_hits,
             h.c_str());
     }
+    if (g_trace_messages && msg >= 0x100 && msg <= 0x20e)  // keyboard and mouse: each one
+        Log("dispatch %04x hwnd %08x wparam %08x lparam %08x -> wndproc", msg, hwnd, wparam, lparam);
     if (msg == kWmTimer && lparam) {
         GuestCall(lparam, {hwnd, msg, wparam, uint32_t(SDL_GetTicks())});  // TIMERPROC
         Return(c, 0, 1);
@@ -772,6 +798,7 @@ void PostWindowMessage(uint32_t msg, uint32_t wparam, uint32_t lparam) { Post(kM
 // The engine renders at the size of the window's client area. Setting render_height (default 720 on Android, 0 = the
 // real window size elsewhere) makes it render smaller, keeping the window's aspect ratio; DXVK scales the frame to
 // the window when presenting.
+void ApplyUe3Config(int width, int height);  // ue3_config.cpp
 void InitClientSize(int window_w, int window_h) {
 #ifdef __ANDROID__
     int rh = SettingInt("render_height", 540);
@@ -797,18 +824,7 @@ void InitClientSize(int window_w, int window_h) {
         g_height = window_h;
     }
     Log("render size %dx%d (window %dx%d)", g_width, g_height, window_w, window_h);
-#ifdef __ANDROID__
-    // The game keeps its resolution in videoconfig.cfg and otherwise takes the real screen size: 2400x1080 here, which
-    // is what it rendered at while render_height only changed the window. Set it before the game reads the file.
-    if (g_data_dir) {
-        std::string dir = std::string(g_data_dir) + "/userdata";
-        for (const char* part : {"", "/2K Games", "/2K Games/Mafia II", "/2K Games/Mafia II/Saves"}) mkdir((dir + part).c_str(), 0775);
-        if (FILE* f = fopen((dir + "/2K Games/Mafia II/Saves/videoconfig.cfg").c_str(), "w")) {
-            fprintf(f, "0 0 %d %d 1 0 0 1", g_width, g_height);
-            fclose(f);
-        }
-    }
-#endif
+    ApplyUe3Config(g_width, g_height);  // ResX/ResY and the quality preset into the game's ini, before it reads them
 }
 
 // Debug console: a click at client coordinates (hover, press, release; the cursor reads back as the script sets it).

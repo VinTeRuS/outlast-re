@@ -335,8 +335,14 @@ void k_BinkDoFrame(Ctx* c) {
         b->start = std::chrono::steady_clock::now();
     }
 #ifdef OUTLASTRE_FFMPEG
+    if (b && b->decoded == 0 && !b->eof) {
+        const uint32_t p = b->fb_guest ? b->fb_guest + 0x18 : 0;
+        Log("BinkDoFrame(%08x): frame buffers %08x, Y plane %08x pitch %u", Arg(c, 0), b->fb_guest, p ? R32(p + 4) : 0,
+            p ? R32(p + 8) : 0);
+    }
     if (b && b->fb_guest && !b->eof) {
         if (!DecodeNext(b)) {
+            Log("BinkDoFrame(%08x): no more frames after %u", Arg(c, 0), b->decoded);
             b->eof = true;
         } else {
             uint32_t set = uint32_t(b->next_set);
@@ -398,6 +404,11 @@ void k_BinkPause(Ctx* c) {
     Return(c, 0, 2);
 }
 
+// BinkGetRects(bink, flags): number of changed rects; UE3 uploads the planes only when it is > 0 (we always redraw the whole frame).
+void k_BinkGetRects(Ctx* c) {
+    Bink* b = Find(Arg(c, 0));
+    Return(c, b && b->decoded ? 1 : 0, 2);
+}
 void k_One1(Ctx* c) { Return(c, 1, 1); }
 void k_One2(Ctx* c) { Return(c, 1, 2); }
 void k_BinkSetSoundTrack(Ctx* c) {  // void BinkSetSoundTrack(u32 total_tracks, u32* track_ids)
@@ -429,7 +440,7 @@ const ImportDef kBink[] = {
     {"binkw32.dll", "_BinkSetSoundTrack@8", k_BinkSetSoundTrack},
     {"binkw32.dll", "_BinkGetTrackID@8", k_Zero2},
     {"binkw32.dll", "_BinkOpenDirectSound@4", k_Zero1}, {"binkw32.dll", "_BinkOpenXAudio2@4", k_OpenXAudio2},
-    {"binkw32.dll", "_BinkGetError@0", k_GetError}, {"binkw32.dll", "_BinkGetRects@8", k_Zero2},
+    {"binkw32.dll", "_BinkGetError@0", k_GetError}, {"binkw32.dll", "_BinkGetRects@8", k_BinkGetRects},
     {"binkw32.dll", "_BinkGetKeyFrame@12", k_Zero3}, {"binkw32.dll", "_BinkGetRealtime@12", k_Zero3},
     {"binkw32.dll", "_BinkGoto@12", k_Zero3}, {"binkw32.dll", "_BinkSetSpeakerVolumes@20", k_Zero5},
     {"binkw32.dll", "_BinkSetSoundSystem@8", k_One2},

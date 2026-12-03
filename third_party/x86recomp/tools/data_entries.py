@@ -142,6 +142,41 @@ def main():
             found.add(v)
     print(f"{len(funclets)} EH funclets, {len(conts)} catch continuations")
 
+    # SEH __try (docs/exceptions.md item 6): `push scopetable; call __SEH_prolog4`. The EH4 scope table is 16 bytes of
+    # cookie offsets, then {enclosing level, filter, handler} records: filters and __finally blocks are called, __except
+    # blocks are jumped to (_EH4_TransferToHandler) in the middle of the function.
+    seh_prologs = set()
+    with open(recomp.FUNCTIONS_CSV) as f:
+        next(f)
+        for row in f:
+            p = row.split(",")
+            if len(p) > 4 and p[4].startswith("__SEH_prolog4"):
+                seh_prologs.add(int(p[0], 16))
+    seh = set()
+    for off in range(5, len(code) - 5):
+        if code[off] != 0xE8 or code[off - 5] != 0x68:
+            continue
+        if (lo + off + 5 + int.from_bytes(code[off + 1:off + 5], "little", signed=True)) & 0xFFFFFFFF not in seh_prologs:
+            continue
+        table = int.from_bytes(code[off - 4:off], "little")
+        for k in range(64):
+            rec = rd(table + 16 + 12 * k, 3)
+            if not rec or not (rec[0] == 0xFFFFFFFE or rec[0] < k) or not lo <= rec[2] < hi:
+                break
+            seh |= {v for v in rec[1:] if lo <= v < hi}
+    for v in seh:
+        if v not in ends:
+            found.add(v)
+    print(f"{len(seh_prologs)} __SEH_prolog4, {len(seh)} SEH filters/handlers")
+
+    # Every export in code is an entry: other images call it through their IAT, even when Ghidra merged it into the
+    # function before it (msvcr100 __libm_sse2_powf).
+    pe.parse_data_directories([0])
+    exports = {base + e.address for e in getattr(getattr(pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", [])}
+    for v in exports:
+        if lo <= v < hi and v not in ends:
+            found.add(v)
+
     # Thunk targets: the real function, often never referenced by anything else.
     for v in list(found) + starts:
         t = jmp_target(v)

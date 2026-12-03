@@ -177,6 +177,7 @@ def flag_sets(ins):
 
 EXTRA_ENTRIES = set()  # filled by load_functions
 EH_PROLOGS = set()  # CRT __EH_prolog* helpers (they install the caller's registration)
+SEH_PROLOGS = set()  # CRT __SEH_prolog4*: install an EH4 (__try) registration; every caller can be landed on
 THUNKS = set()  # thunk entries (functions.csv), filled by load_functions
 
 
@@ -231,6 +232,8 @@ def load_functions():
             sizes[va] = int(p[1])
             if len(p) > 4 and re.match(r"_+EH_prolog", p[4]):
                 EH_PROLOGS.add(va)
+            if len(p) > 4 and p[4].startswith("__SEH_prolog4"):
+                SEH_PROLOGS.add(va)
             if p[2] != "false":
                 # Ghidra's "thunks" include this-adjusting stubs (mov ecx, [..]; add ecx, n; jmp f): compiled like
                 # any function, but left native by the in-process bridge (EXTRA_ENTRIES are not patched).
@@ -812,6 +815,10 @@ class FunctionCompiler:
                        and ins[n - 1].operands[0].reg == i.operands[1].reg)
             prolog = i.mnemonic == "call" and i.operands[0].type == X.X86_OP_IMM and \
                 (i.operands[0].imm in EH_PROLOGS or self.follow_jmp_thunks(i.operands[0].imm) in EH_PROLOGS)
+            seh = i.mnemonic == "call" and i.operands[0].type == X.X86_OP_IMM and \
+                (i.operands[0].imm in SEH_PROLOGS or self.follow_jmp_thunks(i.operands[0].imm) in SEH_PROLOGS)
+            if seh:
+                found.add(i.address)
             if install or prolog:
                 for p in ins[max(0, n - (14 if install else 4)):n]:
                     imm = p.operands[-1] if p.operands else None  # `push handler` (inline install) or `mov eax, handler` (__EH_prolog3 pushes eax)

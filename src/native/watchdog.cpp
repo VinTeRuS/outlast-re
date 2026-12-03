@@ -54,6 +54,10 @@ void OnSignal(int) {
             len += snprintf(line + len, sizeof(line) - size_t(len), " %s+%#lx", info.dli_sname,
                             static_cast<unsigned long>(reinterpret_cast<uintptr_t>(t.pcs[i]) -
                                                        reinterpret_cast<uintptr_t>(info.dli_saddr)));
+        } else if (dladdr(t.pcs[i], &info) && info.dli_fbase) {  // module offset: addr2line -f -e <module> works on it
+            len += snprintf(line + len, sizeof(line) - size_t(len), " @%lx",
+                            static_cast<unsigned long>(reinterpret_cast<uintptr_t>(t.pcs[i]) -
+                                                       reinterpret_cast<uintptr_t>(info.dli_fbase)));
         } else {
             len += snprintf(line + len, sizeof(line) - size_t(len), " %p", t.pcs[i]);
         }
