@@ -52,7 +52,7 @@ uint32_t SystemDriverApi(std::string& device) {
     device = ProbeDevice(gipa, "system driver", report, &api, &id, &version, &vendor);
     // ARM's driver r38 and older (Mali-G57/G68/G715 with driver 09801000: #10 #36 #7 #15) draws DXVK 2.x's 3D and
     // textures as garbage with no error, while r49+ is fine. GameActivity's auto mode reads this file at the next
-    // start and loads DXVK 1.9.2 there (gear menu → System → DXVK = 2 overrides it).
+    // start and loads DXVK 1.10 (1.9.2 if that crashed) there (gear menu → System → DXVK = 2 overrides it).
     const bool old_arm = vendor == 0x13b5 && !device.empty() && VK_API_VERSION_MAJOR(version) <= 38 &&
                          id != VK_DRIVER_ID_MESA_PANVK;
     if (old_arm && access("dxvk19_failed", F_OK) != 0) {  // DXVK 1.9.2 crashed here before: auto stays on 2.x
@@ -106,27 +106,32 @@ void LogSystemExtensions() {
     if (destroy) destroy(instance, nullptr);
 }
 
-// GameActivity loads DXVK 1.9.2 instead of 2.x (OUTLASTRE_DXVK19=1) where the system driver has only Vulkan 1.1/1.2.
+// GameActivity loads DXVK 1.10.3 (OUTLASTRE_DXVK110=1) or 1.9.2 (OUTLASTRE_DXVK19=1) instead of 2.x where the system
+// driver has only Vulkan 1.1/1.2; 1.10 is tried first.
+bool Dxvk110() { return getenv("OUTLASTRE_DXVK110") != nullptr; }
 bool Dxvk19() { return getenv("OUTLASTRE_DXVK19") != nullptr; }
-// A DXVK 1.9.2 run that has not reached frame 300 yet: a crash before that turns the automatic choice off for good
-// (dxvk19_failed), so an old Mali that cannot run it is not locked out of the game, which only shows DXVK 2's menu.
+bool DxvkLegacy() { return Dxvk110() || Dxvk19(); }
+// A DXVK 1.x run that has not reached frame 300 yet: a 1.10 crash before that makes GameActivity use 1.9 from then on
+// (dxvk110_failed); a 1.9 crash turns the automatic choice off for good (dxvk19_failed), so an old Mali that cannot
+// run either is not locked out of the game, which only shows DXVK 2's menu.
+bool g_dxvk110_pending = false;
 bool g_dxvk19_pending = false;
 
 void LogSystemDevice() {
     std::string device;
     uint32_t api = SystemDriverApi(device);
-    if (Dxvk19()) {
-        Log("vulkan: DXVK 1.9.2 (Vulkan 1.1 build)");
-        g_dxvk19_pending = true;
+    if (DxvkLegacy()) {
+        Log("vulkan: DXVK %s (Vulkan 1.1 build)", Dxvk110() ? "1.10.3" : "1.9.2");
+        (Dxvk110() ? g_dxvk110_pending : g_dxvk19_pending) = true;
     }
-    if (!device.empty() && api < (Dxvk19() ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3)) {
+    if (!device.empty() && api < (DxvkLegacy() ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3)) {
         LogSystemExtensions();
         const bool adreno = access("/dev/kgsl-3d0", F_OK) == 0;
         const bool custom = getenv("OUTLASTRE_CUSTOM_DRIVER") != nullptr;
         char msg[512];
         snprintf(msg, sizeof(msg),
                  "The GPU driver of this phone (%s) supports Vulkan %u.%u, and the game needs Vulkan %s. %s",
-                 device.c_str(), VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), Dxvk19() ? "1.1" : "1.3",
+                 device.c_str(), VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), DxvkLegacy() ? "1.1" : "1.3",
                  custom   ? "The custom GPU driver did not work either (remove it in the launcher's GPU driver screen)."
                  : adreno ? "The bundled Turnip driver did not work on this GPU either."
                           : "A system update may bring a newer driver, or load a custom one (PanVK) in the launcher.");
@@ -257,6 +262,7 @@ std::string FailedBefore() {
 void VulkanDriverAbandon() { g_turnip_pending = false; }
 
 void VulkanDriverConfirm() {
+    g_dxvk110_pending = false;
     g_dxvk19_pending = false;
     if (!g_turnip_pending) return;
     g_turnip_pending = false;
@@ -265,6 +271,10 @@ void VulkanDriverConfirm() {
 
 // From the crash handler: only open/write/close.
 void VulkanDriverCrashed() {
+    if (g_dxvk110_pending) {  // async-signal context: only open/close
+        int f = open("dxvk110_failed", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (f >= 0) close(f);
+    }
     if (g_dxvk19_pending) {  // async-signal context: only open/write/unlink
         unlink("dxvk19_auto");
         int f = open("dxvk19_failed", O_WRONLY | O_CREAT | O_TRUNC, 0644);

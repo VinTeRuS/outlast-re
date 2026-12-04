@@ -19,11 +19,12 @@
 
 namespace native {
 
+uint32_t g_thunk_base = 0;
+ImportFn g_import_fast[0x00100000u / 16];  // handler per slot, filled by DispatchImport's first call (see RecompDispatch)
 std::atomic<uint64_t> g_trace_until_ns{0};  // debug console `trace`: log every import call until this time
 
 namespace {
 
-uint32_t g_thunk_base = 0;
 constexpr uint32_t kThunkSize = 0x00100000u;
 constexpr uint32_t kSlot = 16;
 
@@ -170,6 +171,8 @@ bool DispatchImport(Ctx* ctx, uint32_t target) {
     int slow = g_import_slow;
     if (__builtin_expect(slow < 0, 0)) slow = g_import_slow = (getenv("OUTLASTRE_TRACE_IMPORTS") || ImportProfiling()) ? 1 : 0;
     if (__builtin_expect(!slow, 1)) {
+        static const bool fast = SettingInt("import_fast", 1) != 0;
+        if (fast) g_import_fast[index] = s.fn;
         s.fn(ctx);
         return true;
     }

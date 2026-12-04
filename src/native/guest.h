@@ -79,6 +79,8 @@ struct ImportDef {
 uint32_t ImportThunk(const char* dll, const char* name);
 // True and runs the handler when `target` is an import thunk.
 bool DispatchImport(Ctx* ctx, uint32_t target);
+extern uint32_t g_thunk_base;  // import thunk area, 16-byte slots (imports.cpp)
+extern ImportFn g_import_fast[];
 bool InImportArea(uint32_t target);  // an import thunk: no recompiled function lives there
 // True when the host implements dll!name (GetProcAddress: NULL for everything else, as on Windows).
 bool HasImport(const char* dll, const char* name);

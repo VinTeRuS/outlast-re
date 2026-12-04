@@ -26,39 +26,51 @@ public class GameActivity extends SDLActivity {
     @Override
     protected String[] getLibraries() {
         boolean v80 = new java.io.File(getApplicationInfo().nativeLibraryDir, "libmain_v80.so").exists();
-        String dxvk = vulkan11Only() ? "dxvk_d3d9_19" : "dxvk_d3d9";
+        String dxvk = dxvkLibrary();
         if (!modernCpu() && v80) return new String[] {"SDL2", dxvk, "main_v80"};
         return new String[] {"SDL2", dxvk, "main"};
     }
 
     /**
-     * DXVK 2.x needs Vulkan 1.3. Where the system driver has less (older Mali, PowerVR) the APK's libdxvk_d3d9_19.so
-     * (DXVK 1.9.2, Vulkan 1.1, soname libdxvk_d3d9.so, so libmain links to it) is loaded instead. Not on Adreno, where
-     * the bundled Turnip brings Vulkan 1.3, nor with the user's own driver (PanVK, Turnip) from the launcher.
+     * DXVK 2.x needs Vulkan 1.3. Where the system driver has less (older Mali, PowerVR) the APK's libdxvk_d3d9_110.so
+     * (DXVK 1.10.3) or libdxvk_d3d9_19.so (DXVK 1.9.2) is loaded instead; both are Vulkan 1.1 builds with the soname
+     * libdxvk_d3d9.so, so libmain links to whichever is loaded. 1.10 comes first, 1.9 is the fallback after a 1.10 run
+     * that crashed before frame 300 (dxvk110_failed, see vulkan_driver.cpp). Not on Adreno, where the bundled Turnip
+     * brings Vulkan 1.3, nor with the user's own driver (PanVK, Turnip) from the launcher.
      */
-    private boolean vulkan11Only() {
-        if (!new java.io.File(getApplicationInfo().nativeLibraryDir, "libdxvk_d3d9_19.so").exists()) return false;
-        // outlastre.ini (gear menu → System → DXVK): 0/auto (default), 19 or 1.9, 2
+    private String dxvkLibrary() {
+        java.io.File libs = new java.io.File(getApplicationInfo().nativeLibraryDir);
+        boolean has110 = new java.io.File(libs, "libdxvk_d3d9_110.so").exists();
+        boolean has19 = new java.io.File(libs, "libdxvk_d3d9_19.so").exists();
+        if (!has110 && !has19) return "dxvk_d3d9";
+        // outlastre.ini (gear menu → System → DXVK): 0/auto (default), 110 or 1.10, 19 or 1.9, 2
         String forced = iniValue("dxvk_version");
-        if (forced.equals("2")) return false;
-        // vulkan_driver.cpp leaves dxvk19_auto where ARM's driver is r38 or older (DXVK 2.x draws garbage there)
+        if (forced.equals("2")) return "dxvk_d3d9";
         java.io.File ext = getExternalFilesDir(null);
+        boolean f110 = forced.equals("110") || forced.equals("1.10");
+        boolean f19 = forced.equals("19") || forced.equals("1.9");
+        // vulkan_driver.cpp leaves dxvk19_auto where ARM's driver is r38 or older (DXVK 2.x draws garbage there)
         boolean oldArm = ext != null && new java.io.File(ext, "dxvk19_auto").exists();
-        if (!forced.equals("19") && !forced.equals("1.9") && !(oldArm && Os.getenv("OUTLASTRE_CUSTOM_DRIVER") == null)) {
-            if (new java.io.File("/dev/kgsl-3d0").exists() || Os.getenv("OUTLASTRE_CUSTOM_DRIVER") != null) return false;
+        if (!f110 && !f19 && !(oldArm && Os.getenv("OUTLASTRE_CUSTOM_DRIVER") == null)) {
+            // Adreno: Turnip brings Vulkan 1.3, unless it failed on this GPU (Adreno 5xx: Qualcomm's own 1.1 driver only)
+            boolean turnipFailed = ext != null && new java.io.File(ext, "turnip_failed").exists();
+            if ((new java.io.File("/dev/kgsl-3d0").exists() && !turnipFailed) || Os.getenv("OUTLASTRE_CUSTOM_DRIVER") != null) return "dxvk_d3d9";
             android.content.pm.PackageManager pm = getPackageManager();
             // 0x403000 = Vulkan 1.3; a phone without the feature at all has no Vulkan the game could use anyway
             if (!pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x401000)
                     || pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x403000)) {
-                return false;
+                return "dxvk_d3d9";
             }
         }
+        boolean failed110 = ext != null && new java.io.File(ext, "dxvk110_failed").exists();
+        boolean use110 = has110 && !f19 && (f110 || !failed110 || !has19);
+        if (!use110 && !has19) return "dxvk_d3d9";
         try {
-            Os.setenv("OUTLASTRE_DXVK19", "1", true);
+            Os.setenv(use110 ? "OUTLASTRE_DXVK110" : "OUTLASTRE_DXVK19", "1", true);
         } catch (ErrnoException e) {
-            return false;
+            return "dxvk_d3d9";
         }
-        return true;
+        return use110 ? "dxvk_d3d9_110" : "dxvk_d3d9_19";
     }
 
     /**

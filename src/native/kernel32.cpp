@@ -1825,10 +1825,10 @@ K(GetStartupInfoA) {
     W32(si, 68);
     Return(c, 0, 1);
 }
-// UE3 switches come from setting game_args: -ONETHREAD keeps rendering on the game thread (no render-thread races
-// while the port is young), -nostartupmovies skips the logo movies.
+// UE3 switches come from setting game_args. The render thread is on (two long clean runs); add -ONETHREAD to keep
+// rendering on the game thread when chasing a race. -nostartupmovies skips the logo movies.
 static std::string CommandLine() {
-    return "\"C:\\Game\\Binaries\\Win32\\OLGame.exe\" " + Setting("game_args", "-ONETHREAD -nostartupmovies -NOSPLASH");
+    return "\"C:\\Game\\Binaries\\Win32\\OLGame.exe\" " + Setting("game_args", "-nostartupmovies -NOSPLASH");
 }
 K(GetCommandLineA) {
     static uint32_t line = GuestStrdup(CommandLine().c_str());

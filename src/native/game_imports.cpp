@@ -254,7 +254,14 @@ void u_EnumDisplaySettingsA(Ctx* c) {
     uint32_t dm = Arg(c, 2);
     int w, h;
     ClientSize(&w, &h);
-    if (mode >= kCount || mode < -2) { Return(c, 0, 3); return; }
+    // With override_modes (Android) the only mode is the render size, as in the D3D9 mode list: UE3's profile picks
+    // its default resolution from these lists and otherwise lands on 1280x720
+#ifdef __ANDROID__
+    static const bool override_modes = SettingInt("override_modes", 1) != 0;  // same switch as d3d9.cpp OverrideModes
+#else
+    static const bool override_modes = SettingInt("override_modes", 0) != 0;
+#endif
+    if (mode >= (override_modes ? 1 : kCount) || mode < -2) { Return(c, 0, 3); return; }
     if (mode >= 0) { w = kModes[mode][0]; h = kModes[mode][1]; }
     for (uint32_t i = 0; i < 156; ++i) W8(dm + i, 0);
     W16(dm + 36, 156);                 // dmSize

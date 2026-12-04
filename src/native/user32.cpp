@@ -795,13 +795,16 @@ uint32_t HostWindow() { return kMainWindow; }
 
 void PostWindowMessage(uint32_t msg, uint32_t wparam, uint32_t lparam) { Post(kMainWindow, msg, wparam, lparam); }
 
-// The engine renders at the size of the window's client area. Setting render_height (default 720 on Android, 0 = the
+// The engine renders at the size of the window's client area. Setting render_height (Android default by SoC class: 540/720/1080, 0 = the
 // real window size elsewhere) makes it render smaller, keeping the window's aspect ratio; DXVK scales the frame to
 // the window when presenting.
 void ApplyUe3Config(int width, int height);  // ue3_config.cpp
+int DeviceTier();                            // ue3_config.cpp: 0 low, 1 upper mid, 2 flagship
 void InitClientSize(int window_w, int window_h) {
 #ifdef __ANDROID__
-    int rh = SettingInt("render_height", 540);
+    static const int kByTier[] = {540, 720, 1080};  // DeviceTier (ue3_config.cpp): the default size per SoC class
+    int rh = SettingInt("render_height", -1);
+    if (rh < 0) rh = kByTier[DeviceTier()];  // -1 = the panel's "Авто"
 #else
     int rh = SettingInt("render_height", 0);
 #endif

@@ -159,8 +159,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private final Setting[] settings = {
-        new Setting("Разрешение", "render_height", new String[] {"540p", "720p", "900p", "1080p"},
-                new int[] {540, 720, 900, 1080}, true),
+        new Setting("Разрешение", "render_height", new String[] {"Авто", "540p", "720p", "900p", "1080p"},
+                new int[] {-1, 540, 720, 900, 1080}, true),  // Авто: by the phone's SoC class (user32.cpp)
         new Setting("Текстуры", "texture_skip_mips", new String[] {"Полные", "Средние", "Низкие"},
                 new int[] {0, 1, 2}, true),
         new Setting("Лимит FPS", "fps_limit", new String[] {"Нет", "30", "45", "60"}, new int[] {0, 30, 45, 60},
@@ -188,8 +188,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Экран", "screen_fill", new String[] {"16:9", "Растянуть"}, new int[] {0, 1}, true),
         new Setting("Анизотропия", "max_aniso", new String[] {"Как в игре", "1x", "2x", "4x"}, new int[] {16, 1, 2, 4}, true),
         new Setting("Захват мыши", "mouse_capture", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, false),
-        // GameActivity.vulkan11Only reads it from outlastre.ini at start (0 auto, 19 = DXVK 1.9.2, 2 = DXVK 2.x)
-        new Setting("Рендер", "dxvk_version", new String[] {"Авто", "Для старых GPU", "Стандартный"}, new int[] {0, 19, 2}, true),
+        // GameActivity.dxvkLibrary reads it from outlastre.ini at start (0 auto, 110 = DXVK 1.10.3, 19 = DXVK 1.9.2, 2 = DXVK 2.x)
+        new Setting("Рендер", "dxvk_version", new String[] {"Авто", "Для старых GPU (1.10)", "Для старых GPU (1.9)", "Стандартный"}, new int[] {0, 110, 19, 2}, true),
         // not stored: shows and changes the user's driver file (GameActivity.customDriver / pickDriver)
         new Setting("GPU-драйвер", "gpu_driver", new String[] {"Встроенный", "Свой"}, new int[] {0, 1}, false),
         new Setting("Руль в машине", "ui_steer_buttons", new String[] {"Стик", "Кнопки"}, new int[] {0, 1}, false),

@@ -4,6 +4,9 @@
 // ue3_quality (outlastre.ini): 0 = by RAM (Android default), 1 low, 2 medium, 3 high, -1 = leave the game's own.
 #include <sys/stat.h>
 #include <sys/sysinfo.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -76,6 +79,42 @@ const Preset kPresets[] = {
 
 }  // namespace
 
+// Device class from the SoC (setting device_tier overrides): 2 flagship (1080p at 60 is the goal), 1 upper mid
+// (720p), 0 the rest (540p). Codenames as in ro.board.platform / ro.soc.model.
+int DeviceTier() {
+    static const int tier = [] {
+        int t = SettingInt("device_tier", -1);
+        if (t >= 0) return std::min(t, 2);
+#ifdef __ANDROID__
+        char soc[PROP_VALUE_MAX] = {}, board[PROP_VALUE_MAX] = {};
+        __system_property_get("ro.soc.model", soc);
+        __system_property_get("ro.board.platform", board);
+        std::string s = std::string(soc) + " " + board;
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return char(tolower(ch)); });
+        auto any = [&](std::initializer_list<const char*> l) {
+            for (const char* k : l) if (s.find(k) != std::string::npos) return true;
+            return false;
+        };
+        // Snapdragon 8 Gen 1+ / 8 Elite, Dimensity 9000+, Tensor G3+, Exynos 2200+
+        if (any({"sm8450", "sm8475", "sm8550", "sm8650", "sm8750", "sm8850", "taro", "cape", "kalama", "pineapple", "sun",
+                 "mt6983", "mt6985", "mt6989", "mt6991", "zuma", "laguna", "s5e9925", "s5e9945", "s5e9955",
+                 "gs101", "gs201"}))  // Tensor G1/G2 too: the owner's Pixel 6 is the 1080p/60 target
+            t = 2;
+        // Snapdragon 865/870/888, 7+ Gen 2+, Dimensity 8000/1200, Tensor G1/G2, Exynos 2100
+        else if (any({"sm8250", "kona", "sm8350", "lahaina", "sm7475", "sm7550", "sm7675", "mt6893", "mt6895", "mt6896",
+                      "s5e9840"}))
+            t = 1;
+        else
+            t = 0;
+        Log("device tier %d (soc '%s', board '%s')", t, soc, board);
+#else
+        t = 2;
+#endif
+        return t;
+    }();
+    return tier;
+}
+
 void ApplyUe3Config(int width, int height) {
 #ifdef __ANDROID__
     const int q = SettingInt("ue3_quality", 0);
@@ -94,6 +133,8 @@ void ApplyUe3Config(int width, int height) {
         struct sysinfo si{};
         const uint64_t ram = sysinfo(&si) == 0 ? uint64_t(si.totalram) * si.mem_unit : 0;
         level = ram <= 6500ull << 20 ? 0 : ram <= 9500ull << 20 ? 1 : 2;
+        // 60 fps comes first: no phone gets the PC "high" effects by default, weak SoCs get low
+        level = std::min(level, DeviceTier() == 0 ? 0 : 1);
         Log("ue3 ini: %llu MB RAM -> quality %d", (unsigned long long)(ram >> 20), level + 1);
     }
     const Preset& p = kPresets[level];

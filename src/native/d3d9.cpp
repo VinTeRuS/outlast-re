@@ -268,7 +268,13 @@ void ReleaseImpl(Ctx* c) {
         }
     }
     ULONG r;
-    {
+    // Declarations and shaders are no resource a lock copy touches; the game releases a declaration 4600 times a
+    // frame, and the exclusive lock is an atomic exchange that also waits for any copy in flight.
+    static const bool lockless = SettingInt("release_nolock", 1) != 0;
+    if (lockless && (std::is_same_v<T, IDirect3DVertexDeclaration9> || std::is_same_v<T, IDirect3DVertexShader9> ||
+                     std::is_same_v<T, IDirect3DPixelShader9>)) {
+        r = host->Release();
+    } else {
         std::unique_lock<std::shared_mutex> no_copies(g_copy_rw);
         r = host->Release();
     }
@@ -1540,7 +1546,8 @@ M(IDirect3DDevice9, SetSamplerState) {
     static std::atomic<uint32_t> calls{0};
     static std::atomic<uint32_t> aniso[17], minf[4], mipf[4];
     const DWORD type = Arg(c, 2), value = Arg(c, 3);
-    if (uint32_t n = calls.fetch_add(1); n < 200000) {
+    // (load first: an atomic add on every call, from several threads, is a contended cache line)
+    if (calls.load(std::memory_order_relaxed) < 200000) if (uint32_t n = calls.fetch_add(1); n < 200000) {
         if (type == D3DSAMP_MAXANISOTROPY) ++aniso[value > 16 ? 16 : value];
         if (type == D3DSAMP_MINFILTER) ++minf[value & 3];
         if (type == D3DSAMP_MIPFILTER) ++mipf[value & 3];
@@ -2624,6 +2631,17 @@ struct Registrar {
 
 // Called once guest memory exists (the vtables live there).
 void InitD3D9Bridge() {
+    // The counting wrapper around every device method (api_stats) costs a table call and four flag tests a call,
+    // 100 000 calls a frame: with nobody reading the numbers the thunks go straight to the handlers.
+    if (SettingInt("d3d9_direct", 1) && !SettingInt("api_stats", 0)) {
+        for (const InterfaceDef& i : kInterfaces) {
+            if (std::string(i.name) != "IDirect3DDevice9") continue;
+            std::vector<ImportDef> defs;
+            for (size_t k = 0; k < i.count && k < kApiSlots; ++k)
+                defs.push_back({"d3d9.com", strdup((std::string(i.name) + "::" + i.methods[k].name).c_str()), i.methods[k].fn});
+            RegisterImports(defs.data(), defs.size());
+        }
+    }
     for (const InterfaceDef& i : kInterfaces) {
         uint32_t vt = HeapAlloc(uint32_t(4 * i.count));
         for (size_t k = 0; k < i.count; ++k) {

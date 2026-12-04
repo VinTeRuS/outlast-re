@@ -40,10 +40,16 @@ struct HashSlot {
     RecompFn fn;
 };
 HashSlot* g_hash = nullptr;
+// Recent targets, direct mapped: (va << 32 | code offset of the function from RecompLookup) words, one relaxed
+// 64-bit load/store between threads. Setting lookup_hot_bits (default 12 = 32 KiB, up to 16): ~2000 hot targets
+// collide a lot in 4096 entries; each miss is a probe into the 4 MiB table.
+uint64_t g_hot[1u << 16];
+uint32_t g_hot_shift = 20;
 
 uint32_t HashOf(uint32_t va) { return (va * 2654435761u) >> (32 - kHashBits); }
 
 void BuildHash() {
+    g_hot_shift = 32 - uint32_t(std::min(16, std::max(8, SettingInt("lookup_hot_bits", 12))));
     g_hash = static_cast<HashSlot*>(calloc(size_t(1) << kHashBits, sizeof(HashSlot)));
     for (uint32_t i = 0; i < g_recomp_count; ++i) {
         uint32_t h = HashOf(g_recomp_table[i].va);
@@ -172,11 +178,10 @@ extern "C" RecompFn RecompLookup(uint32_t target) {
         static std::once_flag once;
         std::call_once(once, BuildHash);
     }
-    // The table is 4 MiB (a cache miss per probe on a phone): recent targets first, from a 32 KiB table of
-    // (va << 32 | code offset of the function from RecompLookup) words, one relaxed 64-bit load/store between threads.
-    static uint64_t hot[4096];
+    // The table is 4 MiB (a cache miss per probe on a phone): recent targets first.
+    uint64_t* const hot = g_hot;
     const uintptr_t base = reinterpret_cast<uintptr_t>(&RecompLookup);
-    const uint32_t hi = (target * 2654435761u) >> 20;
+    const uint32_t hi = (target * 2654435761u) >> g_hot_shift;
     const uint64_t v = __atomic_load_n(&hot[hi], __ATOMIC_RELAXED);
     if (__builtin_expect(uint32_t(v >> 32) == target && target, 1))
         return reinterpret_cast<RecompFn>(base + intptr_t(int32_t(uint32_t(v))));
@@ -208,7 +213,17 @@ static uint32_t FollowThunks(uint32_t target) {
 
 
 extern "C" void RecompDispatch(Ctx* ctx, uint32_t target) {
-    // Import calls first (D3D alone makes 20 000-30 000 a frame): straight to the handler, no hash probes.
+    // Import calls first (D3D alone makes 20 000-30 000 a frame): straight to the handler, no hash probes. A slot's
+    // handler is in g_import_fast after its first call unless tracing or profiling needs the slow path.
+    if (const uint32_t slot = (target - native::g_thunk_base) >> 4;
+        slot < 0x10000u && !(target & 15) && native::g_import_fast[slot] &&
+        !native::g_trace_until_ns.load(std::memory_order_relaxed)) {
+        Ctx* saved = tl_ctx;
+        tl_ctx = ctx;
+        native::g_import_fast[slot](ctx);
+        tl_ctx = saved;
+        return;
+    }
     if (native::InImportArea(target)) {
         Ctx* saved = tl_ctx;
         tl_ctx = ctx;
