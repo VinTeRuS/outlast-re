@@ -26,12 +26,6 @@ bool g_fake_on = false;
 uint16_t g_fake_buttons = 0;
 uint8_t g_fake_lt = 0, g_fake_rt = 0;
 int16_t g_fake_axes[4] = {};  // lx ly rx ry, XInput signs (up is positive)
-// The touch overlay's virtual pad (TouchControls.nativeTouchPad): analog walking, crouch toggle, continuous zoom. Slot 0
-// while no real controller is plugged in, so a real pad keeps working as before.
-bool g_touch_on = false;
-uint16_t g_touch_buttons = 0;
-int16_t g_touch_lx = 0, g_touch_ly = 0;
-bool Touch(uint32_t index) { return g_touch_on && index == 0 && SDL_NumJoysticks() == 0; }
 bool Fake(uint32_t index) { return g_fake_on && index == 0; }
 
 // Fills free slots with controllers that are not assigned yet and drops detached ones.
@@ -89,17 +83,6 @@ void x_XInputGetState(Ctx* c) {
         W8(s + 6, g_fake_lt);
         W8(s + 7, g_fake_rt);
         for (int i = 0; i < 4; ++i) W16(s + 8 + 2 * i, uint16_t(g_fake_axes[i]));
-        Return(c, 0, 2);
-        return;
-    }
-    if (Touch(Arg(c, 0))) {
-        uint32_t s = Arg(c, 1);
-        W32(s, ++g_packet);
-        W16(s + 4, g_touch_buttons);
-        W16(s + 6, 0);  // triggers
-        W16(s + 8, uint16_t(g_touch_lx));
-        W16(s + 10, uint16_t(g_touch_ly));
-        W32(s + 12, 0);  // right stick: the camera stays on the mouse path
         Return(c, 0, 2);
         return;
     }
@@ -199,16 +182,3 @@ void FakePad(const std::string& field, int v) {
 }
 
 }  // namespace native
-
-#ifdef __ANDROID__
-#include <jni.h>
-extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_TouchControls_nativeTouchPad(JNIEnv*, jclass, jint lx, jint ly,
-                                                                                      jint buttons) {
-    using namespace native;
-    std::lock_guard<std::mutex> lock(g_mutex);
-    g_touch_on = true;
-    g_touch_lx = int16_t(std::max(-32768, std::min(32767, int(lx))));
-    g_touch_ly = int16_t(std::max(-32768, std::min(32767, int(ly))));
-    g_touch_buttons = uint16_t(buttons);
-}
-#endif
