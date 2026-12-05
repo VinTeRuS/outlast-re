@@ -58,6 +58,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // game_imports.cpp: 1 on foot in the game, 4 a movie plays, 8 the state is known, 16 the menu background plays
     static native int nativeGameState();
     static native void nativeMouseWheel(int dir);  // input.cpp: +1 / -1 notch (camcorder zoom)
+    // gamepad.cpp: a virtual XInput pad (left stick in XInput units, up positive; button bits), only while no real pad
+    static native void nativeTouchPad(int lx, int ly, int buttons);
 
     private static final int MOUSE_LEFT = 1, MOUSE_RIGHT = 2, MOUSE_MIDDLE = 4;
     private static final int CREAM = 0xffe8e4da, REC = 0xffd4202a, RED_DIM = 0xff6e6658, INK = 0xff0b0b0b;
@@ -326,9 +328,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // stick
     private float stickHomeX, stickHomeY, stickX, stickY, stickR, knobX, knobY;
     private int stickPointer = -1;
-    private final boolean[] dirDown = new boolean[4];  // W A S D
     private boolean stickRun, runButtonHeld, shiftDown;  // Shift comes from the rim of the stick or SPRINT
-    private static final int[] DIR_KEYS = {KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_D};
 
     // camera / menu pointer
     private int lookPointer = -1;
@@ -621,13 +621,30 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         if (vibrate) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
+    // Buttons that go through the virtual pad: crouch is the pad's B (ToggleDuck: tap to crouch, tap to stand up), zoom
+    // is the d-pad (continuous zoom while held instead of one wheel notch per tap).
+    private static final int PAD_UP = 0x0001, PAD_DOWN = 0x0002, PAD_B = 0x2000;
+    private int padButtons, padLx, padLy;
+
+    private static int padBits(Button b) {
+        switch (b.icon) {
+            case "crouch": return PAD_B;
+            case "plus": return PAD_UP;
+            case "minus": return PAD_DOWN;
+            default: return 0;
+        }
+    }
+
+    private void sendPad() { nativeTouchPad(padLx, padLy, padButtons); }
+
     private void press(Button b, int pointer) {
         b.pointer = pointer;
         b.downAt = android.os.SystemClock.uptimeMillis();
         pointerButton.put(pointer, b);
         buzz();
-        if (b.keycode == 0 && b.mouseButton == 0) {  // zoom: one wheel notch per tap
-            nativeMouseWheel("plus".equals(b.icon) ? WHEEL_IN : WHEEL_OUT);
+        if (padBits(b) != 0) {
+            padButtons |= padBits(b);
+            sendPad();
             return;
         }
         if (b.mouseButton != 0) mouseButton(b.mouseButton, true, lastMouseX, lastMouseY);
@@ -638,7 +655,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private void release(Button b) {
         pointerButton.remove(b.pointer);
         b.pointer = -1;
-        if (b.keycode == 0 && b.mouseButton == 0) return;
         // The game reads keys and buttons once a frame: a tap shorter than a frame was pressed and let go between two
         // reads and never seen (#51, a phone with a fast touch screen). Hold at least MIN_HOLD_MS; if the button is
         // pressed again meanwhile, that press keeps it down.
@@ -653,7 +669,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private static final long MIN_HOLD_MS = 100;
 
     private void releaseInput(Button b) {
-        if (b.mouseButton != 0) mouseButton(b.mouseButton, false, lastMouseX, lastMouseY);
+        if (padBits(b) != 0) {
+            padButtons &= ~padBits(b);
+            sendPad();
+        } else if (b.mouseButton != 0) mouseButton(b.mouseButton, false, lastMouseX, lastMouseY);
         else if (b.keycode == KeyEvent.KEYCODE_SHIFT_LEFT) setRun(stickRun, false);
         else key(b.keycode, false);
     }
@@ -677,13 +696,18 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         }
         knobX = stickX + dx;
         knobY = stickY + dy;
-        float dead = stickR * 0.3f;
-        boolean[] want = {dy < -dead, dx < -dead, dy > dead, dx > dead};
-        for (int i = 0; i < 4; i++) {
-            if (want[i] != dirDown[i]) {
-                dirDown[i] = want[i];
-                key(DIR_KEYS[i], want[i]);
-            }
+        // Analog walking through the virtual pad's left stick: a small push sneaks, a full one walks (W/A/S/D were
+        // all-or-nothing). Small dead zone of our own; the game adds its own on top.
+        float dead = stickR * 0.12f;
+        int lx = 0, ly = 0;
+        if (len > dead) {
+            lx = Math.round(dx / stickR * 32767f);
+            ly = Math.round(-dy / stickR * 32767f);
+        }
+        if (lx != padLx || ly != padLy) {
+            padLx = lx;
+            padLy = ly;
+            sendPad();
         }
         // Pushed to the rim (with hysteresis): sprint, as with Shift held.
         boolean run = autoRun && stickPointer >= 0 && len > stickR * (stickRun ? 0.85f : 0.95f);
