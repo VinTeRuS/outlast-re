@@ -9,6 +9,7 @@
 #include "win.h"
 
 namespace native {
+void ProbeLog(const char*, int) {}  // game_imports.cpp is not part of the test host
 const char* g_game_dir = ".";
 const char* g_data_dir = nullptr;
 

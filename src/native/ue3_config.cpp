@@ -4,6 +4,7 @@
 // ue3_quality (outlastre.ini): 0 = by RAM (Android default), 1 low, 2 medium, 3 high, -1 = leave the game's own.
 #include <sys/stat.h>
 #include <sys/sysinfo.h>
+#include <unistd.h>
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
 #endif
@@ -116,6 +117,15 @@ int DeviceTier() {
 }
 
 void ApplyUe3Config(int width, int height) {
+    {   // The game profile keeps the resolution of its first run (it ignores our ini): a reset_profile file next to the
+        // settings (put there by hand or by the launcher) moves Player1.olprofile aside once, the saves stay.
+        const std::string base = g_data_dir ? std::string(g_data_dir) : ".";
+        if (access((base + "/reset_profile").c_str(), F_OK) == 0) {
+            const std::string p = base + "/native_c/Users/Player/Documents/My Games/Outlast/OLGame/SaveData/Player1.olprofile";
+            Log("reset_profile: %s", rename(p.c_str(), (p + ".bak").c_str()) == 0 ? "profile moved to .bak" : "no profile");
+            unlink((base + "/reset_profile").c_str());
+        }
+    }
 #ifdef __ANDROID__
     const int q = SettingInt("ue3_quality", 0);
 #else

@@ -33,6 +33,8 @@ void MovieAudioClear();
 // Open full-screen movies (not the menu backgrounds), for the touch controls (nativeGameState).
 std::atomic<int> g_movies_open{0};
 std::atomic<int> g_menu_videos_open{0};  // the menu backgrounds: the main menu is up (autoplay wait_menu)
+extern std::atomic<uint64_t> g_frames;  // d3d9.cpp
+std::atomic<uint64_t> g_bink_frame{0};  // the last presented frame a movie decoded on: "a movie plays now"
 
 namespace {
 
@@ -261,7 +263,9 @@ void k_BinkOpen(Ctx* c) {  // HBINK BinkOpen(const char* name, u32 flags)
     }
     std::string lower = path;
     for (char& ch : lower) ch = char(tolower((unsigned char)ch));
-    b->movie = lower.find("menu") == std::string::npos;
+    // a full-screen movie, not a menu background and not one UE3 plays on a surface in the world (opened with
+    // 0x00100000: the 720x480 monitor videos; the full-screen logos come without it)
+    b->movie = lower.find("menu") == std::string::npos && !(flags & 0x00100000u);
     if (b->movie) ++g_movies_open;
     else ++g_menu_videos_open;
     Log("BinkOpen(%s, flags %x) -> %08x: %ux%u, %u frames, %u/%u fps", path.c_str(), flags, b->guest, b->width, b->height,
@@ -365,6 +369,7 @@ void k_BinkDoFrame(Ctx* c) {
             }
             W32(b->fb_guest + 0x14, set);  // FrameNum: the set just decoded
             ++b->decoded;
+            if (b->movie) g_bink_frame.store(g_frames.load(std::memory_order_relaxed), std::memory_order_relaxed);
         }
     }
 #endif

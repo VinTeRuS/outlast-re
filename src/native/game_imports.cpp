@@ -2,6 +2,7 @@
 // Steam), the PhysX/APEX loader glue (the real PhysXCore/APEX run as recompiled images), the waveOut/ACM audio imports,
 // small Win32 leftovers, and native replacements of hot game functions (Native_<va>, NATIVE_OVERRIDES in
 // tools/recomp/*.py). Anything not listed here still logs and stops when called (imports.cpp).
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <unordered_map>
@@ -499,10 +500,35 @@ static inline int16_t SynthClip(float v, double scale) {
 
 // Game state for the touch controls and autoplay (1 player, 2 vehicle, 4 movie, 8 known, 16 menu background).
 // shortcut: always "unknown" until the UE3 state is read from the engine; touch layout stays on the default.
-namespace native { int GameStateBits() { return 0; } }
+namespace native {
+extern std::atomic<uint64_t> g_frames;  // d3d9.cpp
+// Logs a named input signal when its value changes (frame number first), to find which one tells menu from gameplay.
+void ProbeLog(const char* what, int v) {
+    static std::mutex m;
+    static std::map<std::string, int> last;
+    std::lock_guard<std::mutex> l(m);
+    auto it = last.find(what);
+    if (it != last.end() && it->second == v) return;
+    last[what] = v;
+    Log("probe: frame %llu %s = %d", (unsigned long long)g_frames.load(), what, v);
+}
+// For the touch layout (1 player on foot, 4 movie, 8 known, 16 menu).
+std::atomic<uint64_t> g_mouse_poll_frame{0};
+extern std::atomic<uint64_t> g_bink_frame;  // bink.cpp
+int GameStateBits() {
+    const uint64_t frame = g_frames.load(std::memory_order_relaxed);
+    // Only movies are known for sure: UE3 polls the DirectInput mouse from frame 8 on and only now and then, in menus
+    // as in gameplay, so menu vs on foot stays the player's choice (the ИГРА/МЕНЮ pill)
+    // a movie decoding frames right now: UE3 keeps some Bink movies open (from memory, no name) after they stop
+    const uint64_t movie = g_bink_frame.load(std::memory_order_relaxed);
+    return movie && frame - movie < 15 ? 4 | 8 : 0;
+}
+}
 #ifdef __ANDROID__
 #include <jni.h>
-extern "C" JNIEXPORT jint JNICALL Java_com_outlastre_game_TouchControls_nativeGameState(JNIEnv*, jclass) { return 0; }
+extern "C" JNIEXPORT jint JNICALL Java_com_outlastre_game_TouchControls_nativeGameState(JNIEnv*, jclass) {
+    return native::GameStateBits();
+}
 #endif
 #include "extra_natives.inc"
 

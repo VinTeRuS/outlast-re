@@ -23,6 +23,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <cstring>
 #include <map>
 #include <set>
@@ -36,6 +38,7 @@
 #include <vector>
 
 #include "win.h"
+#include "dxt.h"
 
 void PinToBigCores();  // main.cpp
 void PinDxvkThreads();  // main.cpp
@@ -661,83 +664,82 @@ TexAdapt PlanTexture(UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format)
     return a;
 }
 
-// ---- DXT decoding into A8R8G8B8 (memory order B, G, R, A) ----
-void Rgb565(uint16_t c, uint8_t out[4]) {
-    out[2] = uint8_t(((c >> 11) & 31) * 255 / 31);
-    out[1] = uint8_t(((c >> 5) & 63) * 255 / 63);
-    out[0] = uint8_t((c & 31) * 255 / 31);
-    out[3] = 255;
-}
-
-// Colour block (DXT1 semantics when `dxt1`, else always four colours) -> 16 BGRA pixels.
-void DecodeColorBlock(const uint8_t* b, bool dxt1, uint8_t px[16][4]) {
-    uint16_t c0 = uint16_t(b[0] | b[1] << 8), c1 = uint16_t(b[2] | b[3] << 8);
-    uint8_t pal[4][4];
-    Rgb565(c0, pal[0]);
-    Rgb565(c1, pal[1]);
-    if (c0 > c1 || !dxt1) {
-        for (int k = 0; k < 4; ++k) {
-            pal[2][k] = uint8_t((2 * pal[0][k] + pal[1][k] + 1) / 3);
-            pal[3][k] = uint8_t((pal[0][k] + 2 * pal[1][k] + 1) / 3);
-        }
-    } else {
-        for (int k = 0; k < 4; ++k) pal[2][k] = uint8_t((pal[0][k] + pal[1][k]) / 2);
-        pal[3][0] = pal[3][1] = pal[3][2] = pal[3][3] = 0;  // transparent black
+// ---- DXT decoding into A8R8G8B8 (memory order B, G, R, A), decoders in dxt.h ----
+// decode_fast (default 1): vectorized decoder (bit-exact with the reference, tools/difftest/dxt_test.cpp).
+// decode_threads (default 0 on desktop, 3 on Android): big levels are split by block rows over a worker pool; the
+// render thread takes a share and waits, so the data is in place when UnlockRect returns.
+class DecodePool {
+public:
+    explicit DecodePool(int n) {
+        for (int i = 0; i < n; ++i) std::thread([this] { Work(); }).detach();
     }
-    uint32_t idx = uint32_t(b[4] | b[5] << 8 | b[6] << 16 | uint32_t(b[7]) << 24);
-    for (int i = 0; i < 16; ++i) memcpy(px[i], pal[(idx >> (2 * i)) & 3], 4);
-}
-
-void DecodeBlock(D3DFORMAT f, const uint8_t* b, uint8_t px[16][4]) {
-    if (f == D3DFMT_DXT1) {
-        DecodeColorBlock(b, true, px);
-    } else if (f == D3DFMT_DXT2 || f == D3DFMT_DXT3) {
-        DecodeColorBlock(b + 8, false, px);
-        for (int i = 0; i < 16; ++i) px[i][3] = uint8_t(((b[i / 2] >> (4 * (i & 1))) & 15) * 17);
-    } else {  // DXT4/5: interpolated alpha
-        DecodeColorBlock(b + 8, false, px);
-        uint8_t a[8] = {b[0], b[1]};
-        if (a[0] > a[1]) {
-            for (int i = 1; i < 7; ++i) a[i + 1] = uint8_t(((7 - i) * a[0] + i * a[1] + 3) / 7);
-        } else {
-            for (int i = 1; i < 5; ++i) a[i + 1] = uint8_t(((5 - i) * a[0] + i * a[1] + 2) / 5);
-            a[6] = 0;
-            a[7] = 255;
-        }
-        uint64_t bits = 0;
-        for (int i = 0; i < 6; ++i) bits |= uint64_t(b[2 + i]) << (8 * i);
-        for (int i = 0; i < 16; ++i) px[i][3] = a[(bits >> (3 * i)) & 7];
+    // Runs fn(part) for part in [0, parts) on the workers and the caller, returns when all are done.
+    template <typename F>
+    void Run(int parts, F fn) {
+        std::lock_guard<std::mutex> one_run(run_);  // streaming and render threads may both unlock
+        std::unique_lock<std::mutex> l(m_);
+        job_ = [&fn](int p) { fn(p); };
+        next_ = 1;
+        parts_ = parts;
+        left_ = parts;
+        l.unlock();
+        cv_.notify_all();
+        fn(0);
+        l.lock();
+        --left_;
+        done_.wait(l, [this] { return left_ == 0; });
+        job_ = nullptr;
     }
-}
+
+private:
+    void Work() {
+        std::unique_lock<std::mutex> l(m_);
+        for (;;) {
+            cv_.wait(l, [this] { return job_ && next_ < parts_; });
+            int p = next_++;
+            auto job = job_;
+            l.unlock();
+            job(p);
+            l.lock();
+            if (--left_ == 0) done_.notify_all();
+        }
+    }
+    std::mutex m_, run_;
+    std::condition_variable cv_, done_;
+    std::function<void(int)> job_;
+    int next_ = 0, parts_ = 0, left_ = 0;
+};
 
 // Guest DXT data (`rows` block rows of `pitch` bytes) -> host BGRA pixels of a w x h region.
 void DecodeDxt(D3DFORMAT f, const uint8_t* src, UINT pitch, UINT w, UINT h, uint8_t* dst, INT dst_pitch,
                D3DFORMAT dst_format) {
-    const bool packed16 = dst_format == D3DFMT_A1R5G5B5;
-    UINT bw = (w + 3) / 4, bh = (h + 3) / 4, bytes = BlockBytes(f);
-    uint8_t px[16][4];
-    for (UINT by = 0; by < bh; ++by) {
-        for (UINT bx = 0; bx < bw; ++bx) {
-            DecodeBlock(f, src + by * pitch + bx * bytes, px);
-            for (UINT y = 0; y < 4 && by * 4 + y < h; ++y) {
-                for (UINT x = 0; x < 4 && bx * 4 + x < w; ++x) {
-                    const uint8_t* p = px[y * 4 + x];
-                    if (packed16) {  // B, G, R, A -> A1R5G5B5
-                        uint16_t v = uint16_t((p[3] >= 128 ? 0x8000 : 0) | (p[2] >> 3) << 10 | (p[1] >> 3) << 5 |
-                                              (p[0] >> 3));
-                        memcpy(dst + INT(by * 4 + y) * dst_pitch + (bx * 4 + x) * 2, &v, 2);
-                    } else {
-                        memcpy(dst + INT(by * 4 + y) * dst_pitch + (bx * 4 + x) * 4, p, 4);
-                    }
-                }
-            }
-        }
+    const int mode = f == D3DFMT_DXT1 ? 1 : (f == D3DFMT_DXT2 || f == D3DFMT_DXT3) ? 3 : 5;
+    static const bool fast = SettingInt("decode_fast", 1) != 0;
+#ifdef __ANDROID__
+    static const int threads = SettingInt("decode_threads", 3);
+#else
+    static const int threads = SettingInt("decode_threads", 0);
+#endif
+    if (!fast || dst_format == D3DFMT_A1R5G5B5) {
+        dxt::DecodeRef(mode, src, pitch, w, h, dst, dst_pitch, dst_format == D3DFMT_A1R5G5B5);
+        return;
     }
+    const UINT bh = (h + 3) / 4;
+    if (threads > 0 && uint64_t(w) * h >= (1u << 17) && bh >= 8) {
+        static DecodePool pool(threads);
+        const int parts = threads + 1;
+        pool.Run(parts, [&](int i) {
+            dxt::DecodeRows(mode, src, pitch, w, h, dst, dst_pitch, UINT(uint64_t(bh) * i / parts), UINT(uint64_t(bh) * (i + 1) / parts));
+        });
+        return;
+    }
+    dxt::Decode(mode, src, pitch, w, h, dst, dst_pitch);
 }
 
 // ---- locks of adapted textures ----
 struct AdaptedLock {
-    uint32_t guest = 0, capacity = 0;  // guest buffer in the guest format
+    uint32_t guest = 0, capacity = 0;  // guest buffer in the guest format (pooled: only while locked)
+    bool used = false, readonly = false;
     UINT pitch = 0;
     D3DFORMAT format = D3DFMT_UNKNOWN, decode_format = D3DFMT_A8R8G8B8;
     UINT width = 0, height = 0;         // region being written
@@ -745,6 +747,37 @@ struct AdaptedLock {
     INT host_pitch = 0;
 };
 std::map<std::pair<void*, uint32_t>, AdaptedLock> g_adapted_locks;
+// adapt_scratch (default 1): the guest-side DXT buffers come from a small pool of reusable ones while a level is
+// locked, instead of one kept per texture level (fresh pages for every streamed texture, cold in cache when the
+// decode reads them, and memory that only shrinks when the texture dies). Caller holds g_mutex.
+std::vector<std::pair<uint32_t, uint32_t>> g_scratch;  // {guest address, capacity}
+bool UseScratch() {
+    static const bool on = SettingInt("adapt_scratch", 1) != 0;
+    return on;
+}
+uint32_t TakeScratch(uint32_t size, uint32_t* capacity) {
+    size_t best = g_scratch.size();
+    for (size_t i = 0; i < g_scratch.size(); ++i)
+        if (g_scratch[i].second >= size && (best == g_scratch.size() || g_scratch[i].second < g_scratch[best].second)) best = i;
+    if (best == g_scratch.size()) {
+        *capacity = (size + 0xFFFF) & ~0xFFFFu;  // 64 KB steps: neighbouring mips reuse each other's buffers
+        return HeapAlloc(*capacity);
+    }
+    uint32_t addr = g_scratch[best].first;
+    *capacity = g_scratch[best].second;
+    g_scratch.erase(g_scratch.begin() + long(best));
+    return addr;
+}
+void ReturnScratch(uint32_t addr, uint32_t capacity) {
+    g_scratch.push_back({addr, capacity});
+    if (g_scratch.size() <= 8) return;
+    auto small = std::min_element(g_scratch.begin(), g_scratch.end(),
+                                  [](auto& x, auto& y) { return x.second < y.second; });  // keep the big ones
+    HeapFree(small->first);
+    g_scratch.erase(small);
+}
+uint64_t g_host_unlock_ns = 0;  // render thread's UnlockRect on the host (DXVK upload work)
+std::atomic<uint64_t> g_adapt_lock_ns{0}, g_decode_ns{0}, g_decode_px{0}, g_decode_n{0};  // for the perf line
 
 // Locks guest level `level` of an adapted texture whose host level is locked through `lock_host`
 // (HRESULT(UINT host_level, D3DLOCKED_RECT*)); writes D3DLOCKED_RECT to the guest.
@@ -757,7 +790,9 @@ HRESULT AdaptedLockRect(void* tex, uint32_t sub, const TexAdapt& a, UINT level, 
     D3DLOCKED_RECT lr{};
     bool dropped = level < a.skip;
     if (!dropped) {
+        auto t0 = std::chrono::steady_clock::now();
         HRESULT hr = lock_host(level - a.skip, &lr);
+        g_adapt_lock_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
         if (FAILED(hr)) return hr;
         if (!a.decode) {  // same format and size on the host: plain shadow
             W32(out, uint32_t(lr.Pitch));
@@ -768,11 +803,15 @@ HRESULT AdaptedLockRect(void* tex, uint32_t sub, const TexAdapt& a, UINT level, 
     std::lock_guard<std::recursive_mutex> lock(g_mutex);
     AdaptedLock& l = g_adapted_locks[{tex, sub}];
     uint32_t size = pitch * rows;
-    if (l.capacity < size) {
+    if (UseScratch()) {
+        l.guest = TakeScratch(size, &l.capacity);
+    } else if (l.capacity < size) {
         if (l.guest) HeapFree(l.guest);
         l.guest = HeapAlloc(size);
         l.capacity = size;
     }
+    l.used = true;
+    l.readonly = flags & D3DLOCK_READONLY;
     l.pitch = pitch;
     l.format = a.format;
     l.decode_format = a.decode_format;
@@ -789,13 +828,23 @@ HRESULT AdaptedLockRect(void* tex, uint32_t sub, const TexAdapt& a, UINT level, 
 bool AdaptedUnlock(void* tex, uint32_t sub, bool* host_locked) {
     std::lock_guard<std::recursive_mutex> lock(g_mutex);
     auto it = g_adapted_locks.find({tex, sub});
-    if (it == g_adapted_locks.end() || !it->second.guest) return false;
+    if (it == g_adapted_locks.end() || !it->second.used) return false;
     AdaptedLock& l = it->second;
     *host_locked = l.host != nullptr;
-    if (l.host) {
+    // Nothing to decode after a read-only lock: the guest buffer holds no data the engine wrote.
+    if (l.host && !l.readonly) {
         std::shared_lock<std::shared_mutex> copying(g_copy_rw);  // a release waits for this write (see g_copy_rw)
+        auto t0 = std::chrono::steady_clock::now();
         DecodeDxt(l.format, Ptr<uint8_t>(l.guest), l.pitch, l.width, l.height, l.host, l.host_pitch, l.decode_format);
-        l.host = nullptr;
+        g_decode_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        g_decode_px += uint64_t(l.width) * l.height;
+        ++g_decode_n;
+    }
+    l.host = nullptr;
+    if (UseScratch() && l.guest) {
+        ReturnScratch(l.guest, l.capacity);
+        l.guest = 0;
+        l.capacity = 0;
     }
     return true;
 }
@@ -1508,6 +1557,10 @@ M(IDirect3DDevice9, Present) {
                     (w_ms - w_pr - w_lk) / n);
                 w_pr = w_lk = w_ms = 0;
             }
+            Log("perf: DXT decode %llu levels, %llu Mpx, %llu ms; host LockRect of adapted levels %llu ms, host UnlockRect %llu ms",
+                (unsigned long long)g_decode_n.exchange(0), (unsigned long long)(g_decode_px.exchange(0) >> 20),
+                (unsigned long long)(g_decode_ns.exchange(0) / 1000000), (unsigned long long)(g_adapt_lock_ns.exchange(0) / 1000000), (unsigned long long)(g_host_unlock_ns / 1000000));
+            g_host_unlock_ns = 0;
             LogCpuByThread(secs);
             last_thread = thread_s;
             last_proc = proc_s;
@@ -1745,10 +1798,19 @@ M(IDirect3DTexture9, LockRect) {
         return;
     }
     D3DLOCKED_RECT lr;
-    HRESULT hr = t->LockRect(level, &lr, rect, Arg(c, 4));
     D3DSURFACE_DESC desc;
     t->GetLevelDesc(level, &desc);
-    LockRectCommon(c, t, level, hr, lr, desc, rect, Arg(c, 4), Arg(c, 2), 5);
+    DWORD flags = Arg(c, 4);
+    // UE3 rewrites its in-world Bink planes (L8, MANAGED) whole every frame with a plain lock, and DXVK then waits
+    // for the GPU to finish the previous frame (~6 ms per lock on a Pixel 6, a third of the render thread). The old
+    // contents are never read, so DISCARD gives DXVK a fresh buffer instead (setting plane_discard).
+    static const bool plane_discard = SettingInt("plane_discard", 1) != 0;
+    const bool discard = plane_discard && !rect && desc.Format == D3DFMT_L8 && desc.Pool == D3DPOOL_MANAGED &&
+                         !(flags & (D3DLOCK_READONLY | D3DLOCK_DISCARD));
+    HRESULT hr = t->LockRect(level, &lr, rect, discard ? flags | D3DLOCK_DISCARD : flags);
+    if (discard && FAILED(hr)) hr = t->LockRect(level, &lr, rect, flags);  // the runtime refused DISCARD here
+    else if (discard) flags |= D3DLOCK_DISCARD;
+    LockRectCommon(c, t, level, hr, lr, desc, rect, flags, Arg(c, 2), 5);
 }
 M(IDirect3DTexture9, UnlockRect) {
     auto* t = Host<IDirect3DTexture9>(Arg(c, 0));
@@ -1756,10 +1818,12 @@ M(IDirect3DTexture9, UnlockRect) {
     const TexAdapt* a = AdaptOf(t);
     bool host_locked = true;
     if (a && AdaptedUnlock(t, level, &host_locked)) {
+        NsTimer timer(g_host_unlock_ns);
         Return(c, host_locked ? uint32_t(t->UnlockRect(level - a->skip)) : 0u, 2);
         return;
     }
     ShadowUnlock(t, level);
+    NsTimer timer(g_host_unlock_ns);
     Return(c, uint32_t(t->UnlockRect(a ? level - a->skip : level)), 2);
 }
 M(IDirect3DCubeTexture9, LockRect) {

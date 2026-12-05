@@ -7,6 +7,7 @@
 //
 // Guest objects are 16-byte blocks: [0] guest vtable (import thunks), [4] index into g_devices (0 = the
 // IDirectInput8A object itself).
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -20,6 +21,9 @@ std::vector<uint8_t> KeyboardDiks();  // input.cpp
 bool DikDown(uint8_t dik);
 void TakeMouseMotion(int32_t* dx, int32_t* dy, int32_t* dz);
 uint32_t MouseButtonMask();
+void ProbeLog(const char* what, int v);  // game_imports.cpp
+extern std::atomic<uint64_t> g_mouse_poll_frame;  // game_imports.cpp: the touch layout's player signal
+extern std::atomic<uint64_t> g_frames;             // d3d9.cpp
 
 namespace {
 
@@ -283,16 +287,19 @@ M(GetProperty) {
 }
 M(SetProperty) { Return(c, kDI_OK, 3); }
 M(Acquire) {
+    ProbeLog(Dev(Arg(c, 0))->kind == Kind::Mouse ? "di_mouse_acquired" : "di_other_acquired", 1);
     Dev(Arg(c, 0))->acquired = true;
     Return(c, kDI_OK, 1);
 }
 M(Unacquire) {
+    ProbeLog(Dev(Arg(c, 0))->kind == Kind::Mouse ? "di_mouse_acquired" : "di_other_acquired", 0);
     Dev(Arg(c, 0))->acquired = false;
     Return(c, kDI_OK, 1);
 }
 M(GetDeviceState) {
     // (this, cbData, lpvData): values of the objects at the offsets of the installed data format.
     Device* d = Dev(Arg(c, 0));
+    ProbeLog(d->kind == Kind::Mouse ? "di_mouse_read" : "di_other_read", 1);
     uint32_t size = Arg(c, 1), out = Arg(c, 2);
     memset(Ptr<void>(out), 0, size);
     int32_t dx = 0, dy = 0, dz = 0;
@@ -319,8 +326,50 @@ M(GetDeviceState) {
     Return(c, kDI_OK, 3);
 }
 M(GetDeviceData) {
-    // Buffered input is not provided: no events.
-    if (Arg(c, 3)) W32(Arg(c, 3), 0);
+    // (this, cbObjectData, rgdod, pdwInOut, dwFlags). UE3 reads the mouse only this way (buffered, after Poll):
+    // DIDEVICEOBJECTDATA {dwOfs, dwData, dwTimeStamp, dwSequence[, uAppData]} at the DIMOUSESTATE2 offsets
+    // X 0, Y 4, Z 8, buttons 12+. Other devices have no buffered events.
+    Device* d = Dev(Arg(c, 0));
+    const uint32_t size = Arg(c, 1), rg = Arg(c, 2), inout = Arg(c, 3);
+    const uint32_t cap = inout ? R32(inout) : 0;
+    uint32_t n = 0;
+    if (d->kind == Kind::Mouse) {
+        const uint64_t f = g_frames.load(std::memory_order_relaxed);
+        g_mouse_poll_frame.store(f, std::memory_order_relaxed);
+        static uint64_t window = 0, polls = 0;  // poll rate per 300 frames (menu vs gameplay study)
+        ++polls;
+        if (f / 300 != window) {
+            Log("dinput: mouse polled %llu times in frames %llu-%llu", (unsigned long long)polls,
+                (unsigned long long)window * 300, (unsigned long long)f);
+            window = f / 300;
+            polls = 0;
+        }
+    }
+    if (d->kind == Kind::Mouse && rg && cap && size >= 16) {
+        static uint32_t last_buttons = 0, seq = 0;
+        const uint32_t now = uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        auto put = [&](uint32_t ofs, uint32_t data) {
+            if (n >= cap) return;
+            const uint32_t r = rg + n * size;
+            W32(r, ofs);
+            W32(r + 4, data);
+            W32(r + 8, now);
+            W32(r + 12, ++seq);
+            if (size >= 20) W32(r + 16, 0);
+            ++n;
+        };
+        int32_t dx = 0, dy = 0, dz = 0;
+        TakeMouseMotion(&dx, &dy, &dz);
+        if (dx) put(0, uint32_t(dx));
+        if (dy) put(4, uint32_t(dy));
+        if (dz) put(8, uint32_t(dz));
+        const uint32_t buttons = MouseButtonMask(), changed = buttons ^ last_buttons;
+        for (uint32_t b = 0; b < 8; ++b)
+            if ((changed >> b) & 1) put(12 + b, ((buttons >> b) & 1) ? 0x80u : 0u);
+        last_buttons = buttons;
+    }
+    if (inout) W32(inout, n);
     Return(c, kDI_OK, 5);
 }
 M(SetDataFormat) {
@@ -348,7 +397,10 @@ M(SetDataFormat) {
     Return(c, kDI_OK, 2);
 }
 M(SetEventNotification) { Return(c, kDI_OK, 2); }
-M(SetCooperativeLevel) { Return(c, kDI_OK, 3); }
+M(SetCooperativeLevel) {
+    ProbeLog(Dev(Arg(c, 0))->kind == Kind::Mouse ? "di_mouse_coop" : "di_other_coop", int(Arg(c, 2)));
+    Return(c, kDI_OK, 3);
+}
 M(GetObjectInfo) {
     // (this, DIDEVICEOBJECTINSTANCEA*, dwObj, dwHow): DIPH_BYOFFSET 1 (data format offset), DIPH_BYID 2
     Device* d = Dev(Arg(c, 0));

@@ -18,6 +18,7 @@
 #include "win.h"
 
 namespace native {
+void ProbeLog(const char* what, int v);  // game_imports.cpp
 namespace {
 
 template <int N, uint32_t V>
@@ -502,6 +503,10 @@ void u_GetCursorInfo(Ctx* c) {  // (cbSize, flags, hCursor, pt)
     Nested(c, "user32.dll", "GetCursorPos", {p + 12});
     Return(c, 1, 1);
 }
+void u_ClipCursor(Ctx* c) {  // (RECT* or NULL)
+    ProbeLog("ClipCursor", Arg(c, 0) != 0);
+    Return(c, 1, 1);
+}
 void u_GetClipCursor(Ctx* c) {
     uint32_t r = Arg(c, 0);
     W32(r, 0);
@@ -618,7 +623,7 @@ const ImportDef kDefs[] = {
     {"user32.dll", "GetCursorInfo", u_GetCursorInfo}, {"user32.dll", "GetClipCursor", u_GetClipCursor},
     {"user32.dll", "SetRectEmpty", u_SetRectEmpty}, {"user32.dll", "EnumDisplaySettingsW", u_EnumDisplaySettingsW},
     {"user32.dll", "ChangeDisplaySettingsW", Ret<2, 0>},  // DISP_CHANGE_SUCCESSFUL
-    {"user32.dll", "ClipCursor", Ret<1, 1>}, {"user32.dll", "DialogBoxParamW", Ret<5, 0>},
+    {"user32.dll", "ClipCursor", u_ClipCursor}, {"user32.dll", "DialogBoxParamW", Ret<5, 0>},
     {"user32.dll", "DrawStateW", Ret<10, 0>}, {"user32.dll", "GetCapture", Ret<0, 0>},
     {"user32.dll", "GetTopWindow", Ret<1, 0>}, {"user32.dll", "GetWindowInfo", Ret<2, 0>},
     {"user32.dll", "MapWindowPoints", Ret<4, 0>}, {"user32.dll", "RegisterDeviceNotificationW", Ret<3, 0x000b0000>},

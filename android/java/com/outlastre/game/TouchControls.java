@@ -7,7 +7,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
-import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -39,14 +38,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * On-screen controls drawn over the game in the style of the Prototype port, in cream on black (cream rings on black, red when pressed,
- * bracket corners). Everything goes into SDL as real keyboard and mouse input, so the engine sees it both as window
- * messages and through DirectInput.
+ * On-screen controls drawn over the game in cream on black (cream rings on black, red when pressed, bracket corners).
+ * Everything goes into SDL as real keyboard and mouse input, so the engine sees it both as window messages and
+ * through DirectInput. The layout follows the game's DefaultInput.ini bindings.
  *
- * Modes (button in the top-left corner):
- *  - menu: a touch is a left mouse click at that point (menus are mouse-driven), plus Enter and Esc;
- *  - game: a stick on the left (WASD; optionally sprints at the rim), the action buttons in an arc around the
- *    big attack button under the right thumb, dragging anywhere else turns the camera.
+ * Situations (nativeGameState): menu (a touch is a left click at that point, plus Back), on foot (a stick on the
+ * left = WASD, dragging on the right turns the camera, the action buttons around the right thumb), a movie (only
+ * Skip). The pill in the top-left corner overrides menu/game by hand.
  * The gear opens the settings panel; from there the layout editor lets the player drag every control to where
  * their thumbs rest. The performance overlay shows FPS, frame time and memory.
  */
@@ -57,14 +55,15 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     static native int nativeMemoryMiB();
     static native void nativeSetFpsLimit(int fps);
     static native void nativeSetCameraMode(boolean camera);  // input.cpp: camera drags reach the game whole
-    // m2_script.cpp: 1 a player exists, 2 in a vehicle, 4 a movie plays, 8 the player state is known
+    // game_imports.cpp: 1 on foot in the game, 4 a movie plays, 8 the state is known, 16 the menu background plays
     static native int nativeGameState();
+    static native void nativeMouseWheel(int dir);  // input.cpp: +1 / -1 notch (camcorder zoom)
 
     private static final int MOUSE_LEFT = 1, MOUSE_RIGHT = 2, MOUSE_MIDDLE = 4;
-    private static final int RED = 0xffe6dcc6, RED_DIM = 0xff6e6658, INK = 0xff0b0b0b;
+    private static final int CREAM = 0xffe8e4da, REC = 0xffd4202a, RED_DIM = 0xff6e6658, INK = 0xff0b0b0b;
 
     /**
-     * A hexagonal button: a key (Android keycode) or a mouse button. Its default place is a dp offset from a corner
+     * A button: a key (Android keycode) or a mouse button. Its default place is a dp offset from a corner
      * (right/bottom when the flags say so), scaled with the buttons so a cluster stays tight; the layout editor
      * replaces it with a position in fractions of the view.
      */
@@ -74,7 +73,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         final boolean fromRight, fromBottom;
         final float dx, dy, sizeDp;
         final String icon;  // drawIcon name
-        final int ctx;      // the situations it shows in: FOOT, CAR, MENU, MORE (FOOT with the "more" row open)
+        final int ctx;      // the situations it shows in: FOOT, MOVIE, MENU
         float customX = -1, customY = -1;
         float size = 1;  // the layout editor's per-button size factor
         float fx, fy;
@@ -102,39 +101,37 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         }
     }
 
-    // Which buttons show depends on the situation, read from the game (nativeGameState): on foot, in a car, in the
-    // menus. Right thumb: FIRE in the corner, an inner arc (~100 dp around it) for the frequent keys and an outer arc
-    // (~180 dp) for the rarer ones; small system keys along the top right edge, left of the gear. Keys from the game's
-    // manual (MANUAL.PDF, "Управление": car F enter/exit, Space handbrake, E horn, L speed limiter).
-    private static final int FOOT = 1, CAR = 2, MENU = 4, MORE = 8, WEAP = 16;  // WEAP: the weapon row (ОРУЖИЕ open)
+    // Which buttons show depends on the situation (nativeGameState). Keys are the game's own (DefaultInput.ini): LMB use,
+    // RMB camcorder, F night vision, Q/E lean, R batteries, Space jump, LCtrl crouch, LShift run, wheel camcorder zoom,
+    // Tab / N / J the journal, recordings and evidence menus, Esc the pause menu.
+    private static final int FOOT = 1, MOVIE = 2, MENU = 4;
+    private static final int WHEEL_IN = 1, WHEEL_OUT = -1;  // keycode field of the zoom buttons: wheel notches
     private final Button[] buttons = {
-        new Button("ПАУЗА", "pause", KeyEvent.KEYCODE_ESCAPE, 0, true, 92, false, 34, 17, FOOT | MENU),
-        new Button("ОК", "ok", KeyEvent.KEYCODE_ENTER, 0, true, 136, false, 34, 17, MENU),
+        new Button("ПАУЗА", "pause", KeyEvent.KEYCODE_ESCAPE, 0, true, 92, false, 34, 17, FOOT),
         new Button("ЖУРНАЛ", "txt", KeyEvent.KEYCODE_TAB, 0, true, 136, false, 34, 17, FOOT),
-        // on foot: the game's DefaultInput.ini keys (LMB use, RMB camcorder, F night vision, Q/E lean, R batteries)
+        new Button("ЗАПИСИ", "txt", KeyEvent.KEYCODE_N, 0, true, 180, false, 34, 17, FOOT),
+        new Button("УЛИКИ", "txt", KeyEvent.KEYCODE_J, 0, true, 224, false, 34, 17, FOOT),
+        new Button("НАЗАД", "ok", KeyEvent.KEYCODE_ESCAPE, 0, true, 92, false, 34, 17, MENU),
+        new Button("ПРОПУСТИТЬ", "ok", KeyEvent.KEYCODE_ENTER, 0, false, 0, false, 0, 26, MOVIE),
         new Button("ДЕЙСТВИЕ", "hand", 0, MOUSE_LEFT, true, 66, true, 66, 34, FOOT),
-        new Button("КАМЕРА", "aim", 0, MOUSE_RIGHT, true, 164, true, 60, 24, FOOT),
+        new Button("КАМКОРДЕР", "cam", 0, MOUSE_RIGHT, true, 164, true, 60, 24, FOOT),
         new Button("ПРЫЖОК", "jump", KeyEvent.KEYCODE_SPACE, 0, true, 62, true, 162, 22, FOOT),
         new Button("ПРИСЕД", "crouch", KeyEvent.KEYCODE_CTRL_LEFT, 0, true, 136, true, 136, 22, FOOT),
         new Button("БЕГ", "run", KeyEvent.KEYCODE_SHIFT_LEFT, 0, true, 182, true, 200, 19, FOOT),
-        new Button("НОЧЬ", "txt", KeyEvent.KEYCODE_F, 0, true, 240, true, 104, 19, FOOT),
+        new Button("НОЧЬ", "eye", KeyEvent.KEYCODE_F, 0, true, 240, true, 104, 19, FOOT),
+        new Button("ЗУМ +", "plus", 0, 0, true, 240, true, 164, 17, FOOT),
+        new Button("ЗУМ −", "minus", 0, 0, true, 240, true, 214, 17, FOOT),
         new Button("БАТАРЕЯ", "reload", KeyEvent.KEYCODE_R, 0, true, 96, true, 236, 17, FOOT),
         new Button("НАКЛ. Л", "txt", KeyEvent.KEYCODE_Q, 0, false, 70, true, 250, 17, FOOT),
         new Button("НАКЛ. П", "txt", KeyEvent.KEYCODE_E, 0, false, 190, true, 250, 17, FOOT),
-        // menus: arrow keys (the game's menus take them like a keyboard), next to the cursor
-        new Button("ВВЕРХ", "up", KeyEvent.KEYCODE_DPAD_UP, 0, false, 120, true, 190, 26, MENU),
-        new Button("ВНИЗ", "down", KeyEvent.KEYCODE_DPAD_DOWN, 0, false, 120, true, 70, 26, MENU),
-        new Button("ВЛЕВО", "left", KeyEvent.KEYCODE_DPAD_LEFT, 0, false, 60, true, 130, 26, MENU),
-        new Button("ВПРАВО", "right", KeyEvent.KEYCODE_DPAD_RIGHT, 0, false, 180, true, 130, 26, MENU),
     };
 
     // ---- settings ----
     private final SharedPreferences prefs;
     private float opacity, scale;
     private boolean vibrate, showFps, hideWithPad, autoRun, invertY;
-    // the situation: in a car (from the game, or toggled by F when the game cannot tell), the "more" row, a movie
-    private boolean inCar, manualCar, stateKnown, lastPlayer, moreOpen, weaponOpen, movie;
-    private long showDuringMovieUntil;
+    // the situation, from the game: a movie plays, the player is on foot
+    private boolean stateKnown, lastPlayer, movie;
     private float camGain;
     private boolean padConnected;
 
@@ -182,8 +179,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 new int[] {0, 1, 2, 3, -1}, true),
         new Setting("Язык", "ui_lang", new String[] {"Русский", "English"}, new int[] {0, 1}, false),
         new Setting("Язык игры", "game_lang", new String[] {"Русский", "English"}, new int[] {0, 1}, true),
-        new Setting("Прицел", "ui_aim_toggle", new String[] {"Удержание", "Переключение"}, new int[] {0, 1}, false),
-        new Setting("Гироскоп", "ui_gyro", new String[] {"Выкл", "При прицеливании", "Всегда"}, new int[] {0, 1, 2}, false),
+        new Setting("Гироскоп", "ui_gyro", new String[] {"Выкл", "Вкл"}, new int[] {0, 2}, false),
         new Setting("Подписи кнопок", "ui_labels", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, false),
         new Setting("Экран", "screen_fill", new String[] {"16:9", "Растянуть"}, new int[] {0, 1}, true),
         new Setting("Анизотропия", "max_aniso", new String[] {"Как в игре", "1x", "2x", "4x"}, new int[] {16, 1, 2, 4}, true),
@@ -192,35 +188,24 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Рендер", "dxvk_version", new String[] {"Авто", "Для старых GPU (1.10)", "Для старых GPU (1.9)", "Стандартный"}, new int[] {0, 110, 19, 2}, true),
         // not stored: shows and changes the user's driver file (GameActivity.customDriver / pickDriver)
         new Setting("GPU-драйвер", "gpu_driver", new String[] {"Встроенный", "Свой"}, new int[] {0, 1}, false),
-        new Setting("Руль в машине", "ui_steer_buttons", new String[] {"Стик", "Кнопки"}, new int[] {0, 1}, false),
     };
-    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0};  // -1: from the phone's language
-    private static final int LANG = 13, AIM_TOGGLE = 15, GYRO = 16, LABELS = 17, MOUSE_CAPTURE = 20, GPU_DRIVER = 22, STEER = 23;
+    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 0, 1, 0, 0, 0, 0, 0};  // -1: from the phone's language
+    private static final int LANG = 13, GYRO = 15, LABELS = 16, MOUSE_CAPTURE = 19, GPU_DRIVER = 21;
     // The panel's tabs and the settings (indices above) each shows, in order.
     private static final String[] TAB_NAMES = {"Графика", "Управление", "Интерфейс", "Система"};
     private static final int[][] TABS = {
-        {12, 0, 1, 19, 18, 2, 3},
-        {15, 16, 10, 11, 9, 23, 6, 20},
-        {13, 14, 4, 5, 17, 7, 8},
-        {22, 21},
+        {12, 0, 1, 18, 17, 2, 3},
+        {15, 10, 11, 9, 6, 19},
+        {13, 14, 4, 5, 16, 7, 8},
+        {21, 20},
     };
     private int panelTab = 0;
     private final RectF[] tabRects = new RectF[TABS.length];
-    // Aim as a switch (setting "Прицел"): one tap holds the right mouse button, the next releases it, so the camera
-    // and fire can be used with the other fingers.
-    private boolean aimToggle, aimLatched, showLabels = true;
-
-    // Gyro aim (setting "Гироскоп": off / while aiming / always): the phone's turn rate moves the camera like a drag,
+    // Gyro aim (setting "Гироскоп"): the phone's turn rate moves the camera like a drag,
     // through the same camera speed and invert Y. The sensor runs only while the controls are on screen and it is on.
     // Mouse capture (#40): a USB/Bluetooth mouse turns the camera freely instead of stopping at the screen edge, with
     // Android's own cursor hidden. Pointer capture ends when the window loses focus, so it is asked again on focus.
     private boolean mouseCapture;
-    private boolean steerButtons;  // "Руль в машине: Кнопки": no stick in a car, the two steering buttons instead
-
-    private static boolean isSteer(Button b) { return b.label.startsWith("РУЛЬ"); }
-
-    private boolean steerHere() { return steerButtons && gameMode && inCar; }
-
     private void updateMouseCapture(boolean focus) {
         org.libsdl.app.SDLActivity.setRelativeMouseEnabled(mouseCapture && focus);
     }
@@ -232,6 +217,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private int gyroMode;
+    private boolean showLabels = true;  // button names under the icons (setting LABELS)
     private boolean gyroOn;
     private long gyroLast;
 
@@ -252,17 +238,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         updateGyro();
     }
 
-    private boolean aiming() {
-        if (aimLatched) return true;
-        for (Button b : buttons) if ("aim".equals(b.icon) && b.pointer >= 0) return true;
-        return false;
-    }
-
     @Override
     public void onSensorChanged(SensorEvent e) {
         long last = gyroLast;
         gyroLast = e.timestamp;
-        if (last == 0 || !gameMode || panelOpen || (gyroMode == 1 && !aiming())) return;
+        if (last == 0 || !gameMode || panelOpen) return;
         float dt = Math.min((e.timestamp - last) * 1e-9f, 0.1f);
         // device axes to the landscape screen's: rotation 90 has the device's top on the left, 270 on the right
         boolean r270 = getDisplay() != null && getDisplay().getRotation() == Surface.ROTATION_270;
@@ -286,21 +266,21 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             "Вибрация", "Vibration", "Показывать FPS", "Show FPS", "Скрывать с геймпадом", "Hide with a gamepad",
             "Бег от края стика", "Run at the stick's edge", "Скорость камеры", "Camera speed",
             "Инверсия Y", "Invert Y", "Графика игры", "Game graphics", "Низкая", "Low", "Средняя", "Medium",
-            "Высокая", "High", "Язык", "Language", "Прицел", "Aim", "Гироскоп", "Gyro aim", "Подписи кнопок", "Button labels", "Захват мыши", "Mouse capture", "Экран", "Screen", "Растянуть", "Stretch", "ГАЗ", "GAS", "ТОРМОЗ", "BRAKE", "Анизотропия", "Anisotropy", "Как в игре", "As in the game", "Авто", "Auto", "Высокая", "High", "При прицеливании", "While aiming", "Всегда", "Always", "Удержание", "Hold", "Переключение", "Toggle", "Озвучка", "Voice", "Язык игры", "Game language", "Русская", "Russian", "Английская", "English",
+            "Высокая", "High", "Язык", "Language", "Гироскоп", "Gyro aim", "Подписи кнопок", "Button labels", "Захват мыши", "Mouse capture", "Экран", "Screen", "Растянуть", "Stretch", "Анизотропия", "Anisotropy", "Как в игре", "As in the game", "Авто", "Auto", "Высокая", "High", "Всегда", "Always", "Озвучка", "Voice", "Язык игры", "Game language", "Русская", "Russian", "Английская", "English",
             "НАСТРОЙКИ", "SETTINGS", "РАСКЛАДКА", "LAYOUT", "ЗАКРЫТЬ", "CLOSE", "ПЕРЕЗАПУСК", "RESTART",
             "* после перезапуска", "* applies after restart", "СБРОС", "RESET", "ГОТОВО", "DONE", "СТИК", "STICK",
             "Перетаскивайте кнопки и стик, нажмите на кнопку, чтобы изменить её размер",
             "Drag the buttons and the stick, tap one to resize it",
-            "Поддержать на Patreon", "Support on Patreon", "Из меню игры", "From the game's menu", "Руль в машине", "Car steering", "Стик", "Stick", "Кнопки", "Buttons",
-            "РУЛЬ ВЛЕВО", "STEER LEFT", "РУЛЬ ВПРАВО", "STEER RIGHT", "Графика", "Graphics", "Управление", "Controls", "Интерфейс", "Interface", "Система", "System",
+            "Поддержать на Patreon", "Support on Patreon", "Из меню игры", "From the game's menu", 
+            "Графика", "Graphics", "Управление", "Controls", "Интерфейс", "Interface", "Система", "System",
             "GPU-драйвер", "GPU driver", "Встроенный", "Built-in", "Свой", "Custom",
             "Свой драйвер: файл .so или .zip (PanVK для Mali, Turnip для Adreno)", "Custom driver: a .so or .zip file (PanVK for Mali, Turnip for Adreno)",
             "Рендер «Для старых GPU»: если игра не запускается или картинка с мусором; Авто выбирает сам", "Renderer \"For old GPUs\": if the game does not start or shows garbage; Auto picks by itself",
-            "Рендер", "Renderer", "Для старых GPU", "For old GPUs", "Стандартный", "Standard", "АВТО", "CAR", "ИГРА", "GAME", "МЕНЮ", "MENU",
-            "ПАУЗА", "PAUSE", "ОК", "OK", "КАМЕРА", "CAMCORDER", "ЖУРНАЛ", "JOURNAL", "НОЧЬ", "NIGHT", "БАТАРЕЯ", "BATTERY", "НАКЛ. Л", "LEAN L", "НАКЛ. П", "LEAN R",
-            "ПРИСЕД", "CROUCH", "БЕГ", "RUN", "ОГОНЬ", "FIRE", "ПРИЦЕЛ", "AIM", "ВВЕРХ", "UP", "ВНИЗ", "DOWN", "ВЛЕВО", "LEFT", "ВПРАВО", "RIGHT", "ДЕЙСТВИЕ", "ACTION",
-            "ПРЫЖОК", "JUMP", "СЕСТЬ", "ENTER CAR", "УКРЫТИЕ", "COVER", "ОБОЙМА", "RELOAD", "УДАР", "PUNCH",
-            "РУЧНИК", "HANDBRAKE", "ВЫЙТИ", "EXIT CAR", "СИГНАЛ", "HORN", "ЛИМИТ", "LIMITER",
+            "Рендер", "Renderer", "Для старых GPU", "For old GPUs", "Стандартный", "Standard", "ИГРА", "GAME", "МЕНЮ", "MENU",
+            "ПАУЗА", "PAUSE", "НАЗАД", "BACK", "ПРОПУСТИТЬ", "SKIP", "КАМКОРДЕР", "CAMCORDER", "ЖУРНАЛ", "JOURNAL",
+            "ЗАПИСИ", "RECORDINGS", "УЛИКИ", "EVIDENCE", "НОЧЬ", "NIGHT", "БАТАРЕЯ", "BATTERY", "НАКЛ. Л", "LEAN L",
+            "НАКЛ. П", "LEAN R", "ПРИСЕД", "CROUCH", "БЕГ", "RUN", "ДЕЙСТВИЕ", "ACTION", "ПРЫЖОК", "JUMP",
+            "ЗУМ +", "ZOOM +", "ЗУМ −", "ZOOM −",
         };
         for (int i = 0; i + 1 < pairs.length; i += 2) EN.put(pairs[i], pairs[i + 1]);
     }
@@ -331,7 +311,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // ---- drawing ----
     private final float density;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG),
-            glow = new Paint(Paint.ANTI_ALIAS_FLAG), text = new Paint(Paint.ANTI_ALIAS_FLAG);
+            text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private boolean gameMode = false, sentCameraMode = false;
     private final RectF modeRect = new RectF(), gearRect = new RectF();
@@ -365,13 +345,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         }
         loadLayout();
         applyUiSettings();
-        Typeface face = Typeface.create(Typeface.SERIF, Typeface.BOLD);
+        Typeface face = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
         text.setTypeface(face);
         text.setTextAlign(Paint.Align.CENTER);
         text.setLetterSpacing(0.08f);
         edge.setStyle(Paint.Style.STROKE);
-        glow.setStyle(Paint.Style.STROKE);
-        glow.setMaskFilter(new BlurMaskFilter(6 * density, BlurMaskFilter.Blur.NORMAL));
         setHapticFeedbackEnabled(true);
         InputManager im = (InputManager) context.getSystemService(Context.INPUT_SERVICE);
         if (im != null) {
@@ -389,8 +367,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private int context() {
-        if (!gameMode) return MENU;
-        return inCar ? CAR : FOOT;
+        if (movie && !editing && !panelOpen) return MOVIE;
+        return gameMode ? FOOT : MENU;
     }
 
     // Reads nativeGameState; returns true when what is shown changes.
@@ -401,7 +379,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         } catch (UnsatisfiedLinkError e) {
             s = 0;
         }
-        boolean was = movieHidden();
         int before = context();
         stateKnown = (s & 8) != 0;
         boolean player = (s & 1) != 0;
@@ -409,7 +386,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             lastPlayer = player;
             if (!editing && !panelOpen) gameMode = player;  // into a mission: game controls; back to the menus: menu
         }
-        inCar = stateKnown ? (s & 2) != 0 : manualCar;
         if (gameMode != sentCameraMode) {
             sentCameraMode = gameMode;
             try {
@@ -420,22 +396,14 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         }
         movie = (s & 4) != 0;
         if (context() != before) {
-            moreOpen = false;
-            weaponOpen = false;
             // let go of what the new situation does not show; the stick and the camera stay held
             for (Button b : buttons) if (b.pointer >= 0 && !visible(b)) release(b);
-            if ((!gameMode || steerHere()) && stickPointer >= 0) releaseStick();
-            if (inCar && stickRun) setRun(false, runButtonHeld);  // the rim's Shift held when getting in would look back
+            if (context() != FOOT && stickPointer >= 0) releaseStick();
         }
-        return context() != before || was != movieHidden();
+        return context() != before;
     }
 
-    // During a movie the controls fade out; a touch brings them back for a few seconds.
-    private boolean movieHidden() {
-        return movie && !editing && !panelOpen && System.currentTimeMillis() > showDuringMovieUntil;
-    }
-
-    // Glowing shapes are rendered once into bitmaps (blur needs the software pipeline) and then only blitted.
+    // Shapes are rendered once into bitmaps and then only blitted.
     private final Map<String, Bitmap> cache = new HashMap<>();
     private final Paint blit = new Paint(Paint.FILTER_BITMAP_FLAG);
 
@@ -474,11 +442,9 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         camGain = settings[10].value() / 100f;
         invertY = settings[11].value() != 0;
         english = settings[LANG].value() == 1;
-        aimToggle = settings[AIM_TOGGLE].value() == 1;
         gyroMode = settings[GYRO].value();
         showLabels = settings[LABELS].value() == 1;
         mouseCapture = settings[MOUSE_CAPTURE].value() == 1;
-        steerButtons = settings[STEER].value() == 1;
         updateMouseCapture(hasWindowFocus());
         updateGyro();
         layoutButtons(getWidth(), getHeight());
@@ -573,8 +539,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 b.cx = b.customX * w;
                 b.cy = b.customY * h;
             } else {
-                b.cx = b.fromRight ? w - b.dx * u : b.dx * u;
-                b.cy = b.fromBottom ? h - b.dy * u : b.dy * u;
+                b.cx = b.ctx == MOVIE ? w / 2f : b.fromRight ? w - b.dx * u : b.dx * u;  // Skip: bottom centre
+                b.cy = b.ctx == MOVIE ? h - 70 * u : b.fromBottom ? h - b.dy * u : b.dy * u;
             }
         }
         stickR = 62 * u * stickSize;
@@ -631,8 +597,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         long now = android.os.SystemClock.uptimeMillis();
         if (now - srcSince < 1000) return;
         android.util.Log.i("outlastre", String.format(java.util.Locale.ROOT,
-                "camera in 1 s: drag %.0f,%.0f gyro %.0f,%.0f (gyro mode %d, aiming %b)", srcDragX, srcDragY, srcGyroX,
-                srcGyroY, gyroMode, aiming()));
+                "camera in 1 s: drag %.0f,%.0f gyro %.0f,%.0f", srcDragX, srcDragY, srcGyroX, srcGyroY));
         srcDragX = srcDragY = srcGyroX = srcGyroY = 0;
         srcSince = now;
     }
@@ -655,16 +620,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         b.downAt = android.os.SystemClock.uptimeMillis();
         pointerButton.put(pointer, b);
         buzz();
-        if (b.keycode == 0 && b.mouseButton == 0) {  // ЕЩЁ / ОРУЖИЕ: open their row, close the other
-            boolean weapons = "weapon".equals(b.icon);
-            weaponOpen = weapons && !weaponOpen;
-            moreOpen = !weapons && !moreOpen;
-            return;
-        }
-        if ((b.ctx & WEAP) != 0) weaponOpen = false;  // a weapon group was picked
-        if (aimToggle && "aim".equals(b.icon)) {
-            aimLatched = !aimLatched;
-            mouseButton(MOUSE_RIGHT, aimLatched, lastMouseX, lastMouseY);
+        if (b.keycode == 0 && b.mouseButton == 0) {  // zoom: one wheel notch per tap
+            nativeMouseWheel("plus".equals(b.icon) ? WHEEL_IN : WHEEL_OUT);
             return;
         }
         if (b.mouseButton != 0) mouseButton(b.mouseButton, true, lastMouseX, lastMouseY);
@@ -676,13 +633,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         pointerButton.remove(b.pointer);
         b.pointer = -1;
         if (b.keycode == 0 && b.mouseButton == 0) return;
-        if (b.keycode == KeyEvent.KEYCODE_ESCAPE && gameMode) {  // the pause menu opens: menu controls
-            key(b.keycode, false);
-            releaseAll();
-            gameMode = false;
-            return;
-        }
-        if (aimToggle && "aim".equals(b.icon)) return;  // stays held until the next tap
         // The game reads keys and buttons once a frame: a tap shorter than a frame was pressed and let go between two
         // reads and never seen (#51, a phone with a fast touch screen). Hold at least MIN_HOLD_MS; if the button is
         // pressed again meanwhile, that press keeps it down.
@@ -730,7 +680,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             }
         }
         // Pushed to the rim (with hysteresis): sprint, as with Shift held. Not in a car: Shift looks back there (#41).
-        boolean run = autoRun && !inCar && stickPointer >= 0 && len > stickR * (stickRun ? 0.85f : 0.95f);
+        boolean run = autoRun && stickPointer >= 0 && len > stickR * (stickRun ? 0.85f : 0.95f);
         if (run != stickRun) setRun(run, runButtonHeld);
     }
 
@@ -743,10 +693,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
 
     private void releaseAll() {
         for (Button b : buttons) if (b.pointer >= 0) release(b);
-        if (aimLatched) {
-            aimLatched = false;
-            mouseButton(MOUSE_RIGHT, false, lastMouseX, lastMouseY);
-        }
         if (stickPointer >= 0) releaseStick();
         setRun(false, false);
         if (lookPointer >= 0 && !gameMode) mouseButton(MOUSE_LEFT, false, lookX, lookY);
@@ -754,12 +700,9 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private boolean visible(Button b) {
-        if (isSteer(b) && !steerButtons) return false;
-        int c = context();
-        boolean here = (b.ctx & c) != 0 || ((b.ctx & MORE) != 0 && c == FOOT && (moreOpen || editing))
-                || ((b.ctx & WEAP) != 0 && (c == FOOT || c == CAR) && (weaponOpen || editing));
-        if (editing) return here;
-        return here && !controlsHidden() && !movieHidden();
+        boolean here = (b.ctx & context()) != 0;
+        if (editing) return here || b.ctx == MOVIE;
+        return here && !controlsHidden();
     }
 
     // ---- layout editor ----
@@ -881,15 +824,13 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                     gearPointer = id;
                     break;
                 }
-                if (!controlsHidden() && modeRect.contains(x, y)) {
+                if (!controlsHidden() && context() != MOVIE && modeRect.contains(x, y)) {
                     modePointer = id;
                     break;
                 }
                 Button hit = null;
-                boolean wasHidden = movieHidden();
-                if (movie) showDuringMovieUntil = System.currentTimeMillis() + 4000;
                 for (Button b : buttons) {
-                    if (!wasHidden && visible(b) && b.pointer < 0 && b.hit(x, y)) {
+                    if (visible(b) && b.pointer < 0 && b.hit(x, y)) {
                         hit = b;
                         break;
                     }
@@ -898,8 +839,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                     hit.fx = x;
                     hit.fy = y;
                     press(hit, id);
-                } else if (steerHere() && !controlsHidden() && x < getWidth() * 0.4f && y > getHeight() * 0.35f) {
-                    // a missed steering button: nothing, not the camera
+                } else if (context() == MOVIE) {
+                    // a missed Skip: nothing
                 } else if (gameMode && !controlsHidden() && stickPointer < 0 && x < getWidth() * 0.4f
                         && y > getHeight() * 0.35f) {
                     stickPointer = id;
@@ -1077,12 +1018,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 Color.blue(color));
     }
 
-    /** The button outline: a plain circle, the double ring comes from drawing it twice. */
-    private void hexagon(float cx, float cy, float r) {
-        path.reset();
-        path.addCircle(cx, cy, r, android.graphics.Path.Direction.CW);
-    }
-
     /** Prototype's bracket corners around a rectangle. */
     private void brackets(Canvas c, RectF r, float len, Paint p) {
         c.drawLine(r.left, r.top, r.left + len, r.top, p);
@@ -1096,47 +1031,45 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private void drawButton(Canvas c, Button b) {
-        final boolean down = b.pointer >= 0 || ("more".equals(b.icon) && moreOpen) || ("weapon".equals(b.icon) && weaponOpen) || ("aim".equals(b.icon) && aimLatched);
+        final boolean down = b.pointer >= 0;
         Bitmap bmp = cached(b.label + (down ? ":1:" : ":0:") + b.r, b.r + 12 * density,
                 (cc, x, y) -> paintButton(cc, b, x, y, down));
         blitCentered(c, bmp, b.cx, b.cy);
     }
 
     private void paintButton(Canvas c, Button b, float bx, float by, boolean down) {
-        hexagon(bx, by, b.r);
-        fill.setStyle(Paint.Style.FILL);
-        fill.setColor(alpha(down ? 0xd08c1414 : 0xa00b0b0b, 1f));
-        c.drawPath(path, fill);
-        glow.setStrokeWidth(4 * density);
-        glow.setColor(alpha(down ? 0xffc02020 : RED, down ? 1f : 0.35f));
-        c.drawPath(path, glow);
-        edge.setStrokeWidth(1.8f * density);
-        edge.setColor(alpha(down ? 0xffffe8dc : RED, 1f));
-        c.drawPath(path, edge);
-        hexagon(bx, by, b.r * 0.78f);
-        edge.setStrokeWidth(0.8f * density);
-        edge.setColor(alpha(RED_DIM, 0.9f));
-        c.drawPath(path, edge);
+        // Minimal, like the game's own HUD: no frame or fill, just the icon in translucent white with a soft shadow
+        // (readable on dark and bright scenes); pressed = fully opaque.
+        final int ink = down ? 0xffffffff : 0xbfffffff;
+        final float shadow = 3 * density;
+        edge.setShadowLayer(shadow, 0, density, 0xd0000000);
+        fill.setShadowLayer(shadow, 0, density, 0xd0000000);
+        text.setShadowLayer(shadow, 0, density, 0xd0000000);
+        if ("cam".equals(b.icon)) {  // the REC light, the only colour
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(down ? REC : alpha(REC, 0.85f));
+            c.drawCircle(bx + b.r * 0.55f, by - b.r * 0.45f, 3.5f * density, fill);
+        }
         if ("txt".equals(b.icon)) {  // a word instead of a picture
             float old = text.getTextSize();
             int oldColor = text.getColor();
             Paint.Align oldAlign = text.getTextAlign();
             text.setTextAlign(Paint.Align.CENTER);
-            text.setTextSize(b.r * 0.42f);
-            text.setColor(down ? 0xffffffff : 0xfff5e6c0);
-            c.drawText(tr(b.label), bx, by + b.r * 0.15f, text);
+            text.setTextSize(b.r * 0.46f);
+            text.setColor(ink);
+            c.drawText(tr(b.label), bx, by + b.r * 0.16f, text);
             text.setTextSize(old);
             text.setColor(oldColor);
             text.setTextAlign(oldAlign);
         } else {
-            drawIcon(c, b.icon, bx, by, b.r * 0.46f, down ? 0xffffffff : 0xfff5e6c0);
+            drawIcon(c, b.icon, bx, by, b.r * 0.6f, ink);
             if (showLabels) {  // the button's name under it, for players who don't know the icons yet (issue #20)
                 float old = text.getTextSize();
                 int oldColor = text.getColor();
                 Paint.Align oldAlign = text.getTextAlign();
                 text.setTextAlign(Paint.Align.CENTER);
                 text.setTextSize(Math.max(8 * density, b.r * 0.34f));
-                text.setColor(alpha(0xfff5e6c0, 0.9f));
+                text.setColor(alpha(CREAM, 0.9f));
                 text.setShadowLayer(2 * density, 0, 0, 0xff000000);
                 c.drawText(tr(b.label), bx, by + b.r + text.getTextSize(), text);
                 text.clearShadowLayer();
@@ -1145,6 +1078,9 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 text.setTextAlign(oldAlign);
             }
         }
+        edge.clearShadowLayer();
+        fill.clearShadowLayer();
+        text.clearShadowLayer();
     }
 
     private final Path ip = new Path();
@@ -1171,39 +1107,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 ip.lineTo(x + s * 0.75f, y - s * 0.6f);
                 c.drawPath(ip, p);
                 break;
-            case "map":
-                ip.moveTo(x - s, y - s * 0.6f);
-                ip.lineTo(x - s * 0.33f, y - s * 0.85f);
-                ip.lineTo(x + s * 0.33f, y - s * 0.6f);
-                ip.lineTo(x + s, y - s * 0.85f);
-                ip.lineTo(x + s, y + s * 0.6f);
-                ip.lineTo(x + s * 0.33f, y + s * 0.85f);
-                ip.lineTo(x - s * 0.33f, y + s * 0.6f);
-                ip.lineTo(x - s, y + s * 0.85f);
-                ip.close();
-                c.drawPath(ip, p);
-                c.drawLine(x - s * 0.33f, y - s * 0.85f, x - s * 0.33f, y + s * 0.6f, p);
-                c.drawLine(x + s * 0.33f, y - s * 0.6f, x + s * 0.33f, y + s * 0.85f, p);
-                break;
-            case "weapon":  // pistol, barrel to the right
-                ip.moveTo(x - s * 0.9f, y - s * 0.55f);
-                ip.lineTo(x + s * 0.95f, y - s * 0.55f);
-                ip.lineTo(x + s * 0.95f, y - s * 0.1f);
-                ip.lineTo(x - s * 0.2f, y - s * 0.1f);
-                ip.lineTo(x - s * 0.35f, y + s * 0.8f);
-                ip.lineTo(x - s * 0.9f, y + s * 0.8f);
-                ip.lineTo(x - s * 0.65f, y - s * 0.1f);
-                ip.close();
-                c.drawPath(ip, fill);
-                break;
-            case "more":
-                for (int i = -1; i <= 1; i++) c.drawCircle(x + i * s * 0.6f, y, s * 0.17f, fill);
-                break;
-            case "grenade":
-                c.drawCircle(x, y + s * 0.25f, s * 0.6f, p);
-                c.drawRect(x - s * 0.25f, y - s * 0.65f, x + s * 0.25f, y - s * 0.35f, fill);
-                c.drawCircle(x + s * 0.5f, y - s * 0.65f, s * 0.22f, p);
-                break;
             case "crouch":
             case "jump": {
                 float d = icon.equals("jump") ? -1 : 1;  // arrow up for jump, down for crouch
@@ -1224,21 +1127,28 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 }
                 c.drawPath(ip, p);
                 break;
-            case "fire":  // a bullet, nose up
-                ir.set(x - s * 0.32f, y - s * 0.95f, x + s * 0.32f, y - s * 0.3f);
-                ip.addArc(ir, 180, 180);
-                ip.lineTo(x + s * 0.32f, y + s * 0.6f);
-                ip.lineTo(x - s * 0.32f, y + s * 0.6f);
-                ip.close();
-                c.drawPath(ip, fill);
-                c.drawRect(x - s * 0.4f, y + s * 0.72f, x + s * 0.4f, y + s * 0.95f, fill);
+            case "cam":  // a camcorder: body, lens, viewfinder
+                ir.set(x - s * 0.95f, y - s * 0.55f, x + s * 0.35f, y + s * 0.6f);
+                c.drawRoundRect(ir, s * 0.15f, s * 0.15f, p);
+                ip.moveTo(x + s * 0.35f, y - s * 0.15f);
+                ip.lineTo(x + s * 0.95f, y - s * 0.45f);
+                ip.lineTo(x + s * 0.95f, y + s * 0.45f);
+                ip.lineTo(x + s * 0.35f, y + s * 0.15f);
+                c.drawPath(ip, p);
+                c.drawCircle(x - s * 0.5f, y - s * 0.95f, s * 0.2f, p);
                 break;
-            case "aim":
-                c.drawCircle(x, y, s * 0.6f, p);
-                c.drawLine(x, y - s, x, y - s * 0.3f, p);
-                c.drawLine(x, y + s, x, y + s * 0.3f, p);
-                c.drawLine(x - s, y, x - s * 0.3f, y, p);
-                c.drawLine(x + s, y, x + s * 0.3f, y, p);
+            case "eye":  // night vision
+                ir.set(x - s, y - s * 0.55f, x + s, y + s * 0.55f);
+                c.drawArc(ir, 180, 180, false, p);
+                c.drawArc(ir, 0, 180, false, p);
+                c.drawCircle(x, y, s * 0.28f, fill);
+                break;
+            case "plus":
+                c.drawLine(x, y - s * 0.7f, x, y + s * 0.7f, p);
+                c.drawLine(x - s * 0.7f, y, x + s * 0.7f, y, p);
+                break;
+            case "minus":
+                c.drawLine(x - s * 0.7f, y, x + s * 0.7f, y, p);
                 break;
             case "hand":
                 ir.set(x - s * 0.6f, y - s * 0.1f, x + s * 0.55f, y + s * 0.9f);
@@ -1247,29 +1157,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                     float fx = x - s * 0.45f + i * s * 0.3f;
                     c.drawLine(fx, y - s * 0.1f, fx, y - s * (i == 0 || i == 3 ? 0.6f : 0.9f), p);
                 }
-                break;
-            case "car":
-                ir.set(x - s, y - s * 0.1f, x + s, y + s * 0.5f);
-                c.drawRoundRect(ir, s * 0.2f, s * 0.2f, fill);
-                ip.moveTo(x - s * 0.55f, y - s * 0.1f);
-                ip.lineTo(x - s * 0.3f, y - s * 0.6f);
-                ip.lineTo(x + s * 0.35f, y - s * 0.6f);
-                ip.lineTo(x + s * 0.6f, y - s * 0.1f);
-                c.drawPath(ip, p);
-                fill.setColor(alpha(INK, 1f));
-                c.drawCircle(x - s * 0.55f, y + s * 0.5f, s * 0.28f, fill);
-                c.drawCircle(x + s * 0.55f, y + s * 0.5f, s * 0.28f, fill);
-                c.drawCircle(x - s * 0.55f, y + s * 0.5f, s * 0.24f, p);
-                c.drawCircle(x + s * 0.55f, y + s * 0.5f, s * 0.24f, p);
-                break;
-            case "cover":  // a low wall of bricks
-                ir.set(x - s * 0.9f, y - s * 0.3f, x + s * 0.9f, y + s * 0.8f);
-                c.drawRect(ir, p);
-                c.drawLine(ir.left, y + s * 0.25f, ir.right, y + s * 0.25f, p);
-                c.drawLine(x - s * 0.3f, ir.top, x - s * 0.3f, y + s * 0.25f, p);
-                c.drawLine(x + s * 0.45f, ir.top, x + s * 0.45f, y + s * 0.25f, p);
-                c.drawLine(x + s * 0.1f, y + s * 0.25f, x + s * 0.1f, ir.bottom, p);
-                c.drawCircle(x, y - s * 0.7f, s * 0.22f, fill);  // a head behind it
                 break;
             case "reload": {
                 ir.set(x - s * 0.7f, y - s * 0.7f, x + s * 0.7f, y + s * 0.7f);
@@ -1283,53 +1170,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 c.drawPath(ip, p);
                 break;
             }
-            case "fist": {  // an impact star
-                for (int i = 0; i < 16; i++) {
-                    double a = Math.PI / 8 * i;
-                    float rr = (i % 2 == 0 ? 0.95f : 0.45f) * s;
-                    float px = x + (float) Math.cos(a) * rr, py = y + (float) Math.sin(a) * rr;
-                    if (i == 0) ip.moveTo(px, py);
-                    else ip.lineTo(px, py);
-                }
-                ip.close();
-                c.drawPath(ip, fill);
-                break;
-            }
-            case "brake":
-                c.drawCircle(x, y, s * 0.85f, p);
-                text.setTextSize(s * 1.15f);
-                text.setColor(alpha(color, 1f));
-                c.drawText("P", x, y + s * 0.4f, text);
-                break;
-            case "exit":
-                c.drawRect(x - s * 0.8f, y - s * 0.85f, x + s * 0.05f, y + s * 0.85f, p);
-                c.drawLine(x - s * 0.25f, y, x + s * 0.95f, y, p);
-                ip.moveTo(x + s * 0.55f, y - s * 0.4f);
-                ip.lineTo(x + s * 0.95f, y);
-                ip.lineTo(x + s * 0.55f, y + s * 0.4f);
-                c.drawPath(ip, p);
-                break;
-            case "horn":
-                ip.moveTo(x - s * 0.9f, y - s * 0.3f);
-                ip.lineTo(x - s * 0.5f, y - s * 0.3f);
-                ip.lineTo(x, y - s * 0.75f);
-                ip.lineTo(x, y + s * 0.75f);
-                ip.lineTo(x - s * 0.5f, y + s * 0.3f);
-                ip.lineTo(x - s * 0.9f, y + s * 0.3f);
-                ip.close();
-                c.drawPath(ip, fill);
-                for (int i = 1; i <= 2; i++) {
-                    float rr = s * (0.1f + 0.4f * i);
-                    ir.set(x - rr + s * 0.1f, y - rr, x + rr + s * 0.1f, y + rr);
-                    c.drawArc(ir, -40, 80, false, p);
-                }
-                break;
-            case "limiter":
-                ir.set(x - s * 0.9f, y - s * 0.75f, x + s * 0.9f, y + s * 1.05f);
-                c.drawArc(ir, 180, 180, false, p);
-                c.drawLine(x, y + s * 0.15f, x + s * 0.55f, y - s * 0.4f, p);
-                c.drawLine(x - s * 0.9f, y + s * 0.6f, x + s * 0.9f, y + s * 0.6f, p);
-                break;
             case "up": case "down": case "left": case "right": {  // a chevron pointing that way
                 float dx = icon.equals("left") ? -1 : icon.equals("right") ? 1 : 0, dy = icon.equals("up") ? -1 : icon.equals("down") ? 1 : 0;
                 float tx = x + dx * s * 0.45f, ty = y + dy * s * 0.45f;
@@ -1352,57 +1192,63 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private void paintKnob(Canvas c, float x, float y, boolean held) {
-        hexagon(x, y, stickR * 0.42f);
         fill.setStyle(Paint.Style.FILL);
-        fill.setColor(alpha(held ? 0xe08c1414 : 0xa0201c18, 1f));
-        c.drawPath(path, fill);
-        edge.setStrokeWidth(1.6f * density);
-        edge.setColor(alpha(0xffe6dcc6, 1f));
-        c.drawPath(path, edge);
+        fill.setColor(held ? 0xa0d4202a : 0x73000000);
+        c.drawCircle(x, y, stickR * 0.4f, fill);
+        edge.setStrokeWidth(2 * density);
+        edge.setColor(held ? REC : CREAM);
+        c.drawCircle(x, y, stickR * 0.4f, edge);
     }
 
     private void paintStickBase(Canvas c, float stickX, float stickY) {
         fill.setStyle(Paint.Style.FILL);
-        fill.setColor(alpha(0x700b0b0b, 1f));
+        fill.setColor(0x73000000);
         c.drawCircle(stickX, stickY, stickR, fill);
-        glow.setStrokeWidth(4 * density);
-        glow.setColor(alpha(RED, 0.5f));
-        c.drawCircle(stickX, stickY, stickR, glow);
-        edge.setStrokeWidth(1.6f * density);
-        edge.setColor(alpha(RED, 0.9f));
+        edge.setStrokeWidth(1.5f * density);
+        edge.setColor(CREAM);
         c.drawCircle(stickX, stickY, stickR, edge);
-        // tick marks every 30 degrees, longer on the four directions
-        for (int i = 0; i < 12; i++) {
-            double a = Math.PI / 6 * i;
-            float in = stickR * (i % 3 == 0 ? 0.80f : 0.88f);
-            c.drawLine(stickX + (float) Math.cos(a) * in, stickY + (float) Math.sin(a) * in,
-                    stickX + (float) Math.cos(a) * stickR, stickY + (float) Math.sin(a) * stickR, edge);
-        }
+        // crosshair centre, with a gap so the knob sits on it cleanly
+        float g = 4 * density, l = 12 * density;
+        edge.setStrokeWidth(1.2f * density);
+        edge.setColor(0xaae8e4da);
+        c.drawLine(stickX - l, stickY, stickX - g, stickY, edge);
+        c.drawLine(stickX + g, stickY, stickX + l, stickY, edge);
+        c.drawLine(stickX, stickY - l, stickX, stickY - g, edge);
+        c.drawLine(stickX, stickY + g, stickX, stickY + l, edge);
     }
 
     private void drawPill(Canvas c, RectF r, String label, boolean active) {
         fill.setStyle(Paint.Style.FILL);
-        fill.setColor(alpha(active ? 0xc08c1414 : 0xa00b0b0b, 1f));
-        c.drawRect(r, fill);
-        edge.setStrokeWidth(1.5f * density);
-        edge.setColor(alpha(RED, 1f));
-        brackets(c, r, 9 * density, edge);
-        text.setTextSize(14 * density);
-        text.setColor(alpha(0xfff5e6c0, 1f));
-        c.drawText(label, r.centerX(), r.centerY() + 5 * density, text);
+        fill.setColor(0x8c000000);
+        c.drawRoundRect(r, 3 * density, 3 * density, fill);
+        edge.setStrokeWidth(2 * density);
+        edge.setColor(CREAM);
+        brackets(c, r, 8 * density, edge);
+        if (active) {  // REC lamp while playing
+            fill.setColor(REC);
+            c.drawCircle(r.left + 16 * density, r.centerY(), 4 * density, fill);
+        }
+        text.setTextSize(13 * density);
+        text.setColor(CREAM);
+        c.drawText(label, r.centerX() + (active ? 8 : 0) * density, r.centerY() + 4.5f * density, text);
     }
 
     private void drawGear(Canvas c) {
-        float cx = gearRect.centerX(), cy = gearRect.centerY(), r = gearRect.width() * 0.32f;
-        edge.setStrokeWidth(2.2f * density);
-        edge.setColor(alpha(RED, 1f));
-        for (int i = 0; i < 8; i++) {
-            double a = Math.PI / 4 * i;
-            c.drawLine(cx + (float) Math.cos(a) * r, cy + (float) Math.sin(a) * r,
-                    cx + (float) Math.cos(a) * r * 1.35f, cy + (float) Math.sin(a) * r * 1.35f, edge);
+        // same look as the buttons: translucent white, soft shadow, six rounded teeth
+        float cx = gearRect.centerX(), cy = gearRect.centerY(), r = gearRect.width() * 0.26f;
+        edge.setShadowLayer(3 * density, 0, density, 0xd0000000);
+        edge.setColor(0xbfffffff);
+        edge.setStrokeCap(Paint.Cap.ROUND);
+        edge.setStrokeWidth(3.2f * density);
+        for (int i = 0; i < 6; i++) {
+            double a = Math.PI / 3 * i + Math.PI / 6;
+            c.drawLine(cx + (float) Math.cos(a) * r * 1.15f, cy + (float) Math.sin(a) * r * 1.15f,
+                    cx + (float) Math.cos(a) * r * 1.45f, cy + (float) Math.sin(a) * r * 1.45f, edge);
         }
+        edge.setStrokeWidth(2.4f * density);
         c.drawCircle(cx, cy, r, edge);
-        c.drawCircle(cx, cy, r * 0.4f, edge);
+        c.drawCircle(cx, cy, r * 0.38f, edge);
+        edge.clearShadowLayer();
     }
 
     private void drawPerf(Canvas c) {
@@ -1432,11 +1278,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         edge.setColor(0x60e6dcc6);
         c.drawRect(panel, edge);
         edge.setStrokeWidth(2 * density);
-        edge.setColor(RED);
+        edge.setColor(CREAM);
         brackets(c, panel, 22 * density, edge);
         float pad = 22 * density;
         text.setTextSize(20 * density);
-        text.setColor(RED);
+        text.setColor(CREAM);
         c.drawText(tr("НАСТРОЙКИ"), panel.centerX(), panel.top + 36 * density, text);
         // Credit, in the corners beside the title.
         text.setTextSize(11 * density);
@@ -1462,7 +1308,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             text.setColor(on ? 0xffffffff : 0xffa09880);
             c.drawText(tr(TAB_NAMES[t]), r.centerX(), r.centerY() + 5 * density, text);
             edge.setStrokeWidth((on ? 2.5f : 0.6f) * density);
-            edge.setColor(on ? RED : 0x40e6dcc6);
+            edge.setColor(on ? CREAM : 0x40e8e4da);
             c.drawLine(r.left + 4 * density, r.bottom, r.right - 4 * density, r.bottom, edge);
         }
         // the tab's settings in two columns
@@ -1495,7 +1341,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             leftArrows.set(i, l);
             rightArrows.set(i, r);
             text.setTextAlign(Paint.Align.CENTER);
-            text.setColor(RED);
+            text.setColor(CREAM);
             c.drawText("‹", l.centerX(), y + 6 * density, text);
             c.drawText("›", r.centerX(), y + 6 * density, text);
             text.setColor(0xffffffff);
@@ -1506,7 +1352,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             c.drawText(shownValue, vx, y + 5 * density, text);
             text.setTextSize(size);
             edge.setStrokeWidth(0.6f * density);
-            edge.setColor(0x40e6dcc6);
+            edge.setColor(0x40e8e4da);
             c.drawLine(colLeft, y + rowH / 2, colRight, y + rowH / 2, edge);
         }
         if (panelTab == 3) {  // what the system rows do
@@ -1543,7 +1389,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         }
         float cx = getWidth() * 0.38f, top = 16 * density;  // left of centre: clear of the buttons on the top right
         text.setTextSize(15 * density);
-        text.setColor(0xfff5e6c0);
+        text.setColor(CREAM);
         c.drawText(tr("Перетаскивайте кнопки и стик, нажмите на кнопку, чтобы изменить её размер"), cx, top + 70 * density, text);
         resetRect.set(cx - 162 * density, top, cx - 12 * density, top + 38 * density);
         doneRect.set(cx + 12 * density, top, cx + 162 * density, top + 38 * density);
@@ -1561,7 +1407,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             drawPill(c, smallerRect, "\u2212", false);
             drawPill(c, biggerRect, "+", false);
             text.setTextSize(15 * density);
-            text.setColor(0xfff5e6c0);
+            text.setColor(CREAM);
             c.drawText((selected != null ? tr(selected.label) : tr("СТИК")) + "  " + Math.round(size * 100) + "%", cx,
                     y + 25 * density, text);
         } else {
@@ -1608,11 +1454,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             drawEditor(canvas);
             return;
         }
-        boolean shown = !controlsHidden() && !movieHidden();
-        if (shown) drawPill(canvas, modeRect, tr(gameMode ? (inCar ? "АВТО" : "ИГРА") : "МЕНЮ"), gameMode);
+        boolean shown = !controlsHidden() && context() != MOVIE;
+        if (shown) drawPill(canvas, modeRect, tr(gameMode ? "ИГРА" : "МЕНЮ"), gameMode);
         drawGear(canvas);
         if (showFps) drawPerf(canvas);
-        if (gameMode && shown && !steerHere()) drawStick(canvas);
+        if (gameMode && shown) drawStick(canvas);
         for (Button b : buttons) {
             if (visible(b)) drawButton(canvas, b);
         }

@@ -18,6 +18,7 @@
 #include "win.h"
 
 namespace native {
+void ProbeLog(const char* what, int v);  // game_imports.cpp
 
 std::string GuestFormat(const char* fmt, uint32_t args);  // msvcrt.cpp: printf with guest varargs
 void ForwardInput(const SDL_Event& e);  // input.cpp
@@ -147,7 +148,12 @@ U(CharLowerBuffA) {
 }
 U(CallWindowProcA) { Return(c, GuestCall(Arg(c, 0), {Arg(c, 1), Arg(c, 2), Arg(c, 3), Arg(c, 4)}), 5); }
 U(DefWindowProcA) { Return(c, 0, 4); }
-U(ShowCursor) { Return(c, Arg(c, 0) ? 0 : 0xffffffffu, 1); }
+U(ShowCursor) {
+    static int count = 0;  // Windows' display counter: visible while >= 0
+    count += Arg(c, 0) ? 1 : -1;
+    ProbeLog("ShowCursor", count);
+    Return(c, uint32_t(count), 1);
+}
 U(GetSystemMetrics) {
     int32_t i = int32_t(Arg(c, 0));
     uint32_t v = i == 0 ? uint32_t(g_width) : i == 1 ? uint32_t(g_height) : 0;  // SM_CXSCREEN / SM_CYSCREEN
@@ -556,17 +562,18 @@ U(GetCursorPos) {
     Return(c, 1, 1);
 }
 U(SetCursorPos) {
+    ProbeLog("SetCursorPos", int(Arg(c, 0)) * 10000 + int(Arg(c, 1)));
     SDL_WarpMouseInWindow(g_sdl_window, int(Arg(c, 0)), int(Arg(c, 1)));
     Return(c, 1, 2);
 }
-U(SetCursor) { Return(c, 0, 1); }
+U(SetCursor) { ProbeLog("SetCursor", Arg(c, 0) != 0); Return(c, 0, 1); }
 U(LoadCursorA) { Return(c, 0x00020000u | (Arg(c, 1) & 0xffff), 2); }
 U(LoadIconA) { Return(c, 0x00030000u | (Arg(c, 1) & 0xffff), 2); }
 U(LoadImageW) { Return(c, 0x00040000u, 6); }
 U(DestroyCursor) { Return(c, 1, 1); }
 U(GetIconInfo) { Return(c, 0, 2); }
-U(SetCapture) { Return(c, 0, 1); }
-U(ReleaseCapture) { Return(c, 1); }
+U(SetCapture) { ProbeLog("capture", 1); Return(c, 0, 1); }
+U(ReleaseCapture) { ProbeLog("capture", 0); Return(c, 1); }
 U(GetDoubleClickTime) { Return(c, 500); }
 U(GetMenu) { Return(c, 0, 1); }
 U(BeginPaint) {

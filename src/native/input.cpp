@@ -417,6 +417,14 @@ void InjectMouseMove(int dx, int dy) {
     e.motion.y = h / 2;
     ForwardInput(e);
 }
+// One wheel notch (touch zoom buttons, scripts): through the event queue like a real wheel.
+void InjectMouseWheel(int dir) {
+    SDL_Event e{};
+    e.type = SDL_MOUSEWHEEL;
+    e.wheel.windowID = g_sdl_window ? SDL_GetWindowID(g_sdl_window) : 0;
+    e.wheel.y = dir;
+    SDL_PushEvent(&e);
+}
 void InjectMouseButton(int button, bool down) {
     SDL_Event e{};
     e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
@@ -433,6 +441,9 @@ void InjectMouseButton(int button, bool down) {
 
 #ifdef __ANDROID__
 #include <jni.h>
+extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_TouchControls_nativeMouseWheel(JNIEnv*, jclass, jint dir) {
+    native::InjectMouseWheel(dir);
+}
 extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_TouchControls_nativeSetCameraMode(JNIEnv*, jclass, jboolean on) {
     native::g_camera_mode.store(on != 0, std::memory_order_relaxed);
 }
