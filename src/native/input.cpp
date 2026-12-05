@@ -219,7 +219,20 @@ void TakeMouseMotion(int32_t* dx, int32_t* dy, int32_t* dz) {
         g_mouse_dy -= *dy;
         if (*dx || *dy) g_last_motion = std::chrono::steady_clock::now();
     } else {
-        *dx = g_mouse_dx.exchange(0);
+        // Smoothing (cam_smooth, percent of the pending motion given per read; Android default 55): at ~30 fps a
+        // finger's motion arrived in uneven per-frame chunks and the view jerked; the rest follows in the next reads.
+#ifdef __ANDROID__
+        static const int smooth = std::max(1, std::min(100, SettingInt("cam_smooth", 55)));
+#else
+        static const int smooth = std::max(1, std::min(100, SettingInt("cam_smooth", 100)));
+#endif
+        auto part = [](int32_t v) {
+            if (smooth >= 100 || v == 0) return v;
+            int32_t t = int32_t((int64_t(v) * smooth) / 100);
+            return t ? t : (v > 0 ? 1 : -1);
+        };
+        *dx = part(g_mouse_dx.load());
+        g_mouse_dx -= *dx;
         // Camera: Outlast drops large per-frame pitch deltas (slow drags turned the view in jerks, fast ones not at
         // all; at 20 fps a finger gives 3x the per-frame delta of a 60 fps PC mouse). Pitch is fed in steps of at
         // most cam_y_step per read; the rest waits for the next reads (at most cam_y_carry of it, so a long swipe
@@ -231,14 +244,15 @@ void TakeMouseMotion(int32_t* dx, int32_t* dy, int32_t* dz) {
 #endif
         static const int carry = SettingInt("cam_y_carry", 240);
         if (ystep > 0) {
-            int32_t py = g_mouse_dy.load();
+            int32_t py = part(g_mouse_dy.load());
             *dy = std::max(-ystep, std::min(ystep, py));
             g_mouse_dy -= *dy;
             int32_t rest = g_mouse_dy.load();
             if (rest > carry) g_mouse_dy -= rest - carry;
             else if (rest < -carry) g_mouse_dy -= rest + carry;
         } else {
-            *dy = g_mouse_dy.exchange(0);
+            *dy = part(g_mouse_dy.load());
+            g_mouse_dy -= *dy;
         }
     }
     *dz = g_mouse_dz.exchange(0);

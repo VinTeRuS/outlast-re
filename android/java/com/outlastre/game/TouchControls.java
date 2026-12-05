@@ -626,8 +626,17 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         b.downAt = android.os.SystemClock.uptimeMillis();
         pointerButton.put(pointer, b);
         buzz();
-        if (b.keycode == 0 && b.mouseButton == 0) {  // zoom: one wheel notch per tap
-            nativeMouseWheel("plus".equals(b.icon) ? WHEEL_IN : WHEEL_OUT);
+        if (b.keycode == 0 && b.mouseButton == 0) {  // zoom: a wheel notch now and every ZOOM_REPEAT_MS while held
+            final int dir = "plus".equals(b.icon) ? WHEEL_IN : WHEEL_OUT;
+            final int held = pointer;
+            nativeMouseWheel(dir);
+            postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (b.pointer != held) return;
+                    nativeMouseWheel(dir);
+                    postDelayed(this, ZOOM_REPEAT_MS);
+                }
+            }, ZOOM_REPEAT_MS);
             return;
         }
         if (b.mouseButton != 0) mouseButton(b.mouseButton, true, lastMouseX, lastMouseY);
@@ -651,6 +660,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private static final long MIN_HOLD_MS = 100;
+    private static final long ZOOM_REPEAT_MS = 90;
 
     private void releaseInput(Button b) {
         if (b.mouseButton != 0) mouseButton(b.mouseButton, false, lastMouseX, lastMouseY);

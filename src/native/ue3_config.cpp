@@ -187,6 +187,7 @@ void ApplyUe3Config(int width, int height) {
                 Put(f, s, k, "False");
             for (const char* k : {"DropParticleDistortion", "bAllowDownsampledTranslucency", "CompositeDynamicLights"})
                 Put(f, s, k, "True");
+            Put(f, s, "ShadowFilterQualityBias", "-1");  // fewer PCF taps in each full-screen shadow projection
         }
     }
     Write(sys, f);
