@@ -7,6 +7,7 @@
 //
 // Guest objects are 16-byte blocks: [0] guest vtable (import thunks), [4] index into g_devices (0 = the
 // IDirectInput8A object itself).
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <mutex>
@@ -22,6 +23,7 @@ bool DikDown(uint8_t dik);
 void TakeMouseMotion(int32_t* dx, int32_t* dy, int32_t* dz);
 uint32_t MouseButtonMask();
 void ProbeLog(const char* what, int v);  // game_imports.cpp
+int SettingInt(const char* key, int def);  // config.cpp
 extern std::atomic<uint64_t> g_mouse_poll_frame;  // game_imports.cpp: the touch layout's player signal
 extern std::atomic<uint64_t> g_frames;             // d3d9.cpp
 
@@ -305,8 +307,14 @@ M(GetDeviceState) {
     int32_t dx = 0, dy = 0, dz = 0;
     uint32_t buttons = 0;
     if (d->kind == Kind::Mouse) {
-        TakeMouseMotion(&dx, &dy, &dz);
+        // UE3 turns the camera from the buffered events (GetDeviceData). A state read here took part of the motion
+        // away from them, and only while a finger moved (2 mouse reads a frame instead of 1): the camera's pitch got
+        // almost nothing. Setting di_state_motion = 1 gives this read its share of the motion again.
+        static const bool take = SettingInt("di_state_motion", 0) != 0;
+        if (take) TakeMouseMotion(&dx, &dy, &dz);
         buttons = MouseButtonMask();
+        static std::atomic<int> n{0};
+        if (n++ < 20) Log("dinput: mouse GetDeviceState call %d (motion %s)", n.load(), take ? "taken" : "left");
     }
     for (size_t i = 0; i < d->objects.size(); ++i) {
         int32_t ofs = i < d->format_ofs.size() ? d->format_ofs[i] : int32_t(d->objects[i].ofs);

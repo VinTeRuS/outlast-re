@@ -220,7 +220,26 @@ void TakeMouseMotion(int32_t* dx, int32_t* dy, int32_t* dz) {
         if (*dx || *dy) g_last_motion = std::chrono::steady_clock::now();
     } else {
         *dx = g_mouse_dx.exchange(0);
-        *dy = g_mouse_dy.exchange(0);
+        // Camera: Outlast drops large per-frame pitch deltas (slow drags turned the view in jerks, fast ones not at
+        // all; at 20 fps a finger gives 3x the per-frame delta of a 60 fps PC mouse). Pitch is fed in steps of at
+        // most cam_y_step per read; the rest waits for the next reads (at most cam_y_carry of it, so a long swipe
+        // does not keep turning for seconds). Setting cam_y_step (0 = whole delta at once).
+#ifdef __ANDROID__
+        static const int ystep = SettingInt("cam_y_step", 12);
+#else
+        static const int ystep = SettingInt("cam_y_step", 0);
+#endif
+        static const int carry = SettingInt("cam_y_carry", 240);
+        if (ystep > 0) {
+            int32_t py = g_mouse_dy.load();
+            *dy = std::max(-ystep, std::min(ystep, py));
+            g_mouse_dy -= *dy;
+            int32_t rest = g_mouse_dy.load();
+            if (rest > carry) g_mouse_dy -= rest - carry;
+            else if (rest < -carry) g_mouse_dy -= rest + carry;
+        } else {
+            *dy = g_mouse_dy.exchange(0);
+        }
     }
     *dz = g_mouse_dz.exchange(0);
     if (g_mouse_dx.load() == 0 && g_mouse_dy.load() == 0) FlushButtons();
