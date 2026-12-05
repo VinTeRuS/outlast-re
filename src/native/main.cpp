@@ -461,10 +461,13 @@ int main(int argc, char** argv) {
     SelectVulkanDriver();
     if (SettingInt("present_stats", 0)) setenv("DXVK_PRESENT_STATS", "1", 0);
     if (std::string hud = Setting("dxvk_hud", ""); !hud.empty()) setenv("DXVK_HUD", hud.c_str(), 1);
-    if (std::string dc = Setting("dxvk_config", ""); !dc.empty()) {
-        for (char& ch : dc) ch = ch == ',' ? ';' : ch;
-        setenv("DXVK_CONFIG", dc.c_str(), 0);
-    }
+    // d3d9.freeManagedCopies (the fork's Android default) drops a managed texture's CPU copy after upload, so every
+    // later LockRect reads the image back and waits for the GPU to finish the frame: Outlast locks managed textures
+    // all frame long (~18 ms of render thread sleep per frame). Keep the copies.
+    std::string dc = "d3d9.freeManagedCopies=False";
+    if (std::string extra = Setting("dxvk_config", ""); !extra.empty()) dc += ";" + extra;
+    for (char& ch : dc) ch = ch == ',' ? ';' : ch;
+    setenv("DXVK_CONFIG", dc.c_str(), 0);
     // DXVK's compiler thread count and GPL use are internal to it (not queryable without patching): log what we can set;
     // the perf line's "dxvk-shader" thread group shows the real thread count.
     Log("dxvk: %d cpus, DXVK_CONFIG='%s' (numCompilerThreads/GPL unset = DXVK defaults)", int(sysconf(_SC_NPROCESSORS_ONLN)),
