@@ -1343,6 +1343,19 @@ M(IDirect3DQuery9, GetData) {
     // reset), DXVK would never submit it while the game spins here, so flush again now and then.
     if (misses > 0 && (misses & 63) != 0) flags &= ~D3DGETDATA_FLUSH;
     HRESULT r = q->GetData(Ptr<void>(Arg(c, 1)), Arg(c, 2), flags);
+    // UE3 waits on an event query for the previous frame's GPU work before it records the next one; DXVK submits a
+    // frame only at Present, so CPU and GPU took turns (~14 ms + ~16 ms a frame instead of the larger of the two).
+    // Event queries answer "done" at once (event_nowait, Android default): DXVK's own frame latency limit at Present
+    // still keeps the CPU at most a few frames ahead.
+#ifdef __ANDROID__
+    static const bool nowait = SettingInt("event_nowait", 1) != 0;
+#else
+    static const bool nowait = SettingInt("event_nowait", 0) != 0;
+#endif
+    if (r == S_FALSE && nowait && q->GetType() == D3DQUERYTYPE_EVENT) {
+        if (Arg(c, 1) && Arg(c, 2)) W32(Arg(c, 1), 1);
+        r = S_OK;
+    }
     // Polling an unfinished query in a tight loop costs a whole core (and battery on a phone): later misses yield, and a
     // longer wait sleeps a little.
     if (r == S_FALSE) {
