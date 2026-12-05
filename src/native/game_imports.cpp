@@ -1,4 +1,4 @@
-// Imports of mafia2.exe that nothing else in the host implements: the Steam wrapper (common.dll: GOG builds run without
+// Imports of OLGame.exe that nothing else in the host implements: the Steam wrapper (common.dll: GOG builds run without
 // Steam), the PhysX/APEX loader glue (the real PhysXCore/APEX run as recompiled images), the waveOut/ACM audio imports,
 // small Win32 leftovers, and native replacements of hot game functions (Native_<va>, NATIVE_OVERRIDES in
 // tools/recomp/*.py). Anything not listed here still logs and stops when called (imports.cpp).
@@ -25,79 +25,6 @@ namespace {
 // ---- helpers: a stdcall import with N argument dwords that just returns V ----
 template <int N, uint32_t V>
 void Ret(Ctx* c) { Return(c, V, N); }
-
-// ---- common.dll: Steam wrapper. SteamAPI_* are cdecl; the interface getters return an object whose vtable slots are
-// all "return 0" (thiscall methods, callee-pop unknown: cdecl-style return is right for the C++ interface calls the
-// game makes through ecx when the method takes no arguments; refine when a call shows otherwise). ----
-void s_Zero(Ctx* c) { Return(c, 0, 0); }
-void s_One(Ctx* c) { Return(c, 1, 0); }
-
-// Slot argument counts of GOG's common.dll interfaces (read from its vtables: `ret N` of each method; thiscall methods pop
-// their own arguments, so a stub must pop exactly as many dwords). Every method returns 0, except where noted.
-struct SteamIface {
-    const char* name;
-    std::vector<int> slots;
-    std::vector<int> true_slots;  // methods answering 1
-};
-const std::vector<SteamIface>& SteamIfaces() {
-    static const std::vector<SteamIface> v = {
-        {"SteamUser", {0, 0, 1, 7, 2, 4, 2, 0, 0, 2, 8, 5, 3, 4, 2, 1, 3}, {}},
-        {"SteamFriends", {0, 1, 0, 1, 3, 2, 2, 2, 3, 3, 3, 3, 0, 2, 2, 2, 4, 4, 3, 1, 3, 1, 1}, {}},
-        {"SteamUtils", {0, 0, 0, 0, 0, 3, 3, 2, 0, 0, 1, 3, 2, 6, 0, 0, 1, 0, 0}, {}},
-        {"SteamApps", {0, 0, 0, 0, 0, 0, 1, 1, 1}, {0, 6, 7, 8}},
-        {"SteamUserStats", {0, 2, 2, 2, 2, 4, 2, 1, 1, 3, 0, 1, 2, 3, 2, 4, 4, 4, 5, 1, 3, 1, 2, 2, 2, 2, 5, 6, 6, 0}, {}},
-        {"SteamNetworking", {5, 1, 4, 2, 2, 3, 4, 5, 3, 2, 2, 4, 2, 4, 3, 5, 5, 3, 1, 1}, {}},
-        {"SteamClient", {0, 1, 1, 2, 2, 3, 3, 2, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 0, 0, 1}, {}},
-        {"SteamMatchmaking", {0, 7, 6, 5, 0, 3, 3, 2, 1, 1, 1, 2, 2, 2, 2, 4, 2, 4, 3, 4, 2, 7, 3, 5, 4, 4, 7, 2, 6, 5, 3, 2, 3, 3, 3, 4}, {}},
-        {"SteamMatchmakingServers", {4, 2, 4, 4, 4, 4, 1, 2, 1, 1, 1, 1, 2, 3, 3, 3, 1, 1}, {}},
-        {"SteamRemoteStorage", {3, 1, 3, 1, 0, 2, 2, 1}, {}},
-    };
-    return v;
-}
-template <int N, uint32_t V>
-void SteamMethod(Ctx* c) { Return(c, V, N); }
-using SteamFn = void (*)(Ctx*);
-template <int N>
-struct SteamTable {
-    static constexpr SteamFn kZero = SteamMethod<N, 0>;
-    static constexpr SteamFn kOne = SteamMethod<N, 1>;
-};
-// "ISteam::M<N>" / "ISteam::T<N>" import thunks (N = 0..8 argument dwords)
-template <int... Ns>
-void RegisterSteamMethods(std::integer_sequence<int, Ns...>) {
-    static std::vector<std::string> names;
-    static std::vector<ImportDef> defs;
-    names.reserve(2 * sizeof...(Ns));
-    ((names.push_back("ISteam::M" + std::to_string(Ns)), names.push_back("ISteam::T" + std::to_string(Ns))), ...);
-    int k = 0;
-    ((defs.push_back({"common.dll", names[k++].c_str(), SteamTable<Ns>::kZero}),
-      defs.push_back({"common.dll", names[k++].c_str(), SteamTable<Ns>::kOne})), ...);
-    RegisterImports(defs.data(), defs.size());
-}
-struct SteamMethodsInit {
-    SteamMethodsInit() { RegisterSteamMethods(std::make_integer_sequence<int, 9>()); }
-} g_steam_methods_init;
-
-uint32_t SteamObject(const char* name) {
-    static std::map<std::string, uint32_t> objects;
-    auto it = objects.find(name);
-    if (it != objects.end()) return it->second;
-    for (const SteamIface& i : SteamIfaces()) {
-        if (strcmp(i.name, name) != 0) continue;
-        uint32_t vt = HeapAlloc(4 * uint32_t(i.slots.size() + 1));
-        for (size_t k = 0; k < i.slots.size(); ++k) {
-            bool yes = std::find(i.true_slots.begin(), i.true_slots.end(), int(k)) != i.true_slots.end();
-            std::string method = std::string(yes ? "ISteam::T" : "ISteam::M") + std::to_string(i.slots[k]);
-            W32(vt + 4 * uint32_t(k), ImportThunk("common.dll", method.c_str()));
-        }
-        uint32_t obj = HeapAlloc(8);
-        W32(obj, vt);
-        return objects[name] = obj;
-    }
-    return 0;
-}
-template <int I>
-void s_IfaceN(Ctx* c) { Return(c, SteamObject(SteamIfaces()[I].name), 0); }
 
 // ---- PhysXLoader.dll: what the loader does. The real PhysXCore.dll / NxCooking.dll run as recompiled images; each Nx*
 // export forwards its stack arguments to the core's Np* export (cdecl). APEX_release.dll is not available yet. ----
@@ -192,15 +119,6 @@ void px_NxGetPhysicsSDK(Ctx* c) { PxForward<0>(c, "physxcore.dll", "NpGetPhysics
 void px_NxGetFoundationSDK(Ctx* c) { PxForward<0>(c, "physxcore.dll", "NpGetFoundationSDK"); }
 void px_NxGetUtilLib(Ctx* c) { PxForward<0>(c, "physxcore.dll", "NpGetUtilLib"); }
 void px_NxGetCookingLib(Ctx* c) { PxForward<1>(c, "nxcooking.dll", "NxGetCookingInterface"); }
-void px_Null(Ctx* c) {  // NxGetApexSDK()
-    Log("APEX entry point called: not implemented (returning NULL)");
-    Return(c, 0, 0);
-}
-void px_NxCreateApexSDK(Ctx* c) {  // (desc, errorCode*): stdcall, 2 argument dwords
-    Log("NxCreateApexSDK: not implemented (returning NULL)");
-    if (Arg(c, 1)) W32(Arg(c, 1), 1);
-    Return(c, 0, 2);
-}
 
 // ---- GetCommandLineW ----
 void k_GetCommandLineW(Ctx* c) {
@@ -213,28 +131,10 @@ void k_GetCommandLineW(Ctx* c) {
     Return(c, line, 0);
 }
 
-
 // ---- kernel32 / user32 / shell32 / oleaut32 leftovers ----
 template <int N, uint32_t ERR>
 void RetNull(Ctx* c) { SetLastError(ERR); Return(c, 0, N); }
 
-void k_lstrcmpiW(Ctx* c) {
-    std::string a = WideToUtf8(Arg(c, 0)), b = WideToUtf8(Arg(c, 1));
-    for (char& ch : a) ch = char(tolower((unsigned char)ch));
-    for (char& ch : b) ch = char(tolower((unsigned char)ch));
-    Return(c, a < b ? uint32_t(-1) : (a == b ? 0u : 1u), 2);
-}
-void k_GetModuleHandleExA(Ctx* c) {  // (flags, name, HMODULE* out): the exe, whatever was asked
-    uint32_t out = Arg(c, 2);
-    if (out) W32(out, g_engine.base);
-    Return(c, 1, 3);
-}
-void sh_SHGetFolderPathA(Ctx* c) {  // (hwnd, csidl, token, flags, char* path)
-    const char* dir = "C:\\Game\\userdata";
-    uint32_t buf = Arg(c, 4);
-    for (size_t i = 0;; ++i) { W8(buf + uint32_t(i), uint8_t(dir[i])); if (!dir[i]) break; }
-    Return(c, 0, 5);
-}
 void o_SysAllocString(Ctx* c) {  // BSTR: 4-byte byte length, UTF-16 data, NUL
     uint32_t src = Arg(c, 0);
     if (!src) { Return(c, 0, 1); return; }
@@ -274,151 +174,22 @@ void u_EnumDisplaySettingsA(Ctx* c) {
     Return(c, 1, 3);
 }
 
-// ---- version.dll: only the PhysX System Software check (the game wants PhysXCore.dll >= 2.8.3 at the registry path) ----
-bool IsPhysxCore(const std::string& path) {
-    std::string l = path;
-    for (char& ch : l) ch = char(tolower((unsigned char)ch));
-    return l.size() >= 13 && l.compare(l.size() - 13, 13, "physxcore.dll") == 0;
-}
-void v_GetFileVersionInfoSizeA(Ctx* c) {
-    if (Arg(c, 1)) W32(Arg(c, 1), 0);
-    if (IsPhysxCore(Str(Arg(c, 0)))) { Return(c, 0x100, 2); return; }
-    SetLastError(1813);
-    Return(c, 0, 2);
-}
-void v_GetFileVersionInfoA(Ctx* c) {  // (file, handle, len, data): VS_FIXEDFILEINFO at +0x20
-    if (!IsPhysxCore(Str(Arg(c, 0)))) { SetLastError(1813); Return(c, 0, 4); return; }
-    uint32_t d = Arg(c, 3);
-    for (uint32_t i = 0; i < 0x100; ++i) W8(d + i, 0);
-    uint32_t f = d + 0x20;
-    W32(f, 0xFEEF04BDu); W32(f + 4, 0x10000);
-    W32(f + 8, 0x00020008); W32(f + 12, 0x00030025);   // FileVersion 2.8.3.37
-    W32(f + 16, 0x00020008); W32(f + 20, 0x00030025);  // ProductVersion
-    Return(c, 1, 4);
-}
-void v_VerQueryValueA(Ctx* c) {  // (block, subBlock, void** out, UINT* len)
-    std::string sub = Str(Arg(c, 1));
-    if (sub == "\\") {
-        W32(Arg(c, 2), Arg(c, 0) + 0x20);
-        if (Arg(c, 3)) W32(Arg(c, 3), 52);
-        Return(c, 1, 4);
-        return;
-    }
-    Return(c, 0, 4);
-}
-
-// ---- cudart32_30_9.dll (PhysXCore's GPU path; there is no CUDA device): registration calls succeed, everything that
-// would use a device fails with cudaErrorNoDevice (38) so PhysX stays on the CPU. stdcall (CUDARTAPI). ----
-void cu_RegisterFatBinary(Ctx* c) {
-    static uint32_t handle = 0;
-    if (!handle) handle = HeapAlloc(16);
-    Return(c, handle, 1);
-}
-void cu_CreateChannelDesc(Ctx* c) {  // hidden struct return pointer + (x, y, z, w, kind)
-    uint32_t out = Arg(c, 0);
-    for (int i = 0; i < 5; ++i) W32(out + 4 * uint32_t(i), Arg(c, 1 + i));
-    Return(c, out, 6);
-}
-void cu_GetDeviceCount(Ctx* c) { if (Arg(c, 0)) W32(Arg(c, 0), 0); Return(c, 38, 1); }
-
 // ---- wsock32 by name (PhysXCore's remote debugger connection: offline) ----
 void ws_htons(Ctx* c) { uint32_t v = Arg(c, 0) & 0xffff; Return(c, ((v & 0xff) << 8) | (v >> 8), 1); }
 
-// ---- dsound.dll odds and ends (dsound.cpp has DirectSoundCreate*) ----
-void ds_DirectSoundEnumerateA(Ctx* c) {  // (callback, context): one device, the primary driver
-    uint32_t cb = Arg(c, 0), ctx = Arg(c, 1);
-    // Windows lists the primary driver with a NULL GUID, then each device with its own. FMOD skips the NULL entry, so
-    // with that alone it finds no driver and runs silent.
-    static uint32_t desc = GuestStrdup("Primary Sound Driver"), speakers = GuestStrdup("Speakers"), module = GuestStrdup("");
-    static uint32_t guid = [] {
-        uint32_t g = HeapAlloc(16);
-        memcpy(G(g), "M2SOUNDDEVICE001", 16);
-        return g;
-    }();
-    if (cb && GuestCall(cb, {0, desc, module, ctx})) GuestCall(cb, {guid, speakers, module, ctx});
-    Return(c, 0, 2);
-}
-
 const ImportDef kM2[] = {
-    // Steam wrapper (cdecl)
-    {"common.dll", "SteamAPI_Init", s_One},
-    {"common.dll", "SteamAPI_Shutdown", s_Zero},
-    {"common.dll", "SteamAPI_RunCallbacks", s_Zero},
-    {"common.dll", "SteamAPI_RegisterCallback", s_Zero},
-    {"common.dll", "SteamAPI_UnregisterCallback", s_Zero},
-    {"common.dll", "SteamAPI_RegisterCallResult", s_Zero},
-    {"common.dll", "SteamAPI_UnregisterCallResult", s_Zero},
-    {"common.dll", "SteamAPI_RestartAppIfNecessary", s_Zero},
-    {"common.dll", "SteamUser", s_IfaceN<0>},
-    {"common.dll", "SteamFriends", s_IfaceN<1>},
-    {"common.dll", "SteamUtils", s_IfaceN<2>},
-    {"common.dll", "SteamApps", s_IfaceN<3>},
-    {"common.dll", "SteamUserStats", s_IfaceN<4>},
-    {"common.dll", "SteamNetworking", s_IfaceN<5>},
-    {"common.dll", "SteamClient", s_IfaceN<6>},
-    {"common.dll", "SteamMatchmaking", s_IfaceN<7>},
-    {"common.dll", "SteamMatchmakingServers", s_IfaceN<8>},
-    {"common.dll", "SteamRemoteStorage", s_IfaceN<9>},
-    {"common.dll", "ISteam::Method", s_Zero},
     // PhysX / APEX
     {"physxloader.dll", "NxGetFoundationSDK", px_NxGetFoundationSDK}, {"physxloader.dll", "NxGetUtilLib", px_NxGetUtilLib},
     {"physxloader.dll", "NxGetPhysicsSDK", px_NxGetPhysicsSDK}, {"physxloader.dll", "NxGetCookingLib", px_NxGetCookingLib},
     {"physxloader.dll", "NxCreatePhysicsSDK", px_NxCreatePhysicsSDK},
     {"physxloader.dll", "NxUserOutputStream::reportError", ps_reportError}, {"physxloader.dll", "NxUserOutputStream::reportAssertViolation", ps_assert},
     {"physxloader.dll", "NxPhysicsSDK::createScene", ps_createScene}, {"physxloader.dll", "NxUserOutputStream::print", ps_print}, {"physxloader.dll", "NxUserOutputStream::dtor", ps_dtor},
-    {"apex_release.dll", "NxCreateApexSDK", px_NxCreateApexSDK}, {"apex_release.dll", "NxGetApexSDK", px_Null},
-    // winmm: no wave devices yet (MMSYSERR_NODRIVER = 6), timers never fire
-    {"winmm.dll", "timeSetEvent", Ret<5, 1>}, {"winmm.dll", "timeKillEvent", Ret<1, 0>},
-    {"winmm.dll", "waveInGetNumDevs", Ret<0, 0>}, {"winmm.dll", "waveOutGetNumDevs", Ret<0, 0>},
-    {"winmm.dll", "waveOutGetDevCapsA", Ret<3, 6>}, {"winmm.dll", "waveOutOpen", Ret<6, 6>},
-    {"winmm.dll", "waveOutClose", Ret<1, 0>}, {"winmm.dll", "waveOutReset", Ret<1, 0>},
-    {"winmm.dll", "waveOutWrite", Ret<3, 0>}, {"winmm.dll", "waveOutPrepareHeader", Ret<3, 0>},
-    {"winmm.dll", "waveOutUnprepareHeader", Ret<3, 0>}, {"winmm.dll", "waveOutGetPosition", Ret<3, 0>},
-    // msacm32: MMSYSERR_NODRIVER
-    {"msacm32.dll", "acmStreamOpen", Ret<8, 6>}, {"msacm32.dll", "acmStreamSize", Ret<4, 6>},
-    {"msacm32.dll", "acmStreamPrepareHeader", Ret<3, 6>}, {"msacm32.dll", "acmStreamUnprepareHeader", Ret<3, 6>},
-    {"msacm32.dll", "acmStreamConvert", Ret<3, 6>}, {"msacm32.dll", "acmFormatSuggest", Ret<5, 6>},
     // small Win32 leftovers
-    {"wtsapi32.dll", "WTSRegisterSessionNotification", Ret<2, 1>},
-    {"wtsapi32.dll", "WTSUnRegisterSessionNotification", Ret<1, 1>},
-    {"userenv.dll", "CreateEnvironmentBlock", Ret<3, 0>}, {"userenv.dll", "DestroyEnvironmentBlock", Ret<1, 1>},
-    {"xinput1_3.dll", "#5", Ret<1, 0>},
+    {"user32.dll", "EnumDisplaySettingsA", u_EnumDisplaySettingsA},
     {"kernel32.dll", "SetConsoleCtrlHandler", Ret<2, 1>}, {"kernel32.dll", "SwitchToThread", Ret<0, 1>},
     {"kernel32.dll", "GetCommandLineW", k_GetCommandLineW},
     {"kernel32.dll", "GetConsoleWindow", Ret<0, 0>}, {"kernel32.dll", "GetConsoleOutputCP", Ret<0, 437>},
-    {"advapi32.dll", "InitializeSecurityDescriptor", Ret<2, 1>}, {"advapi32.dll", "SetSecurityDescriptorDacl", Ret<4, 1>},
-    {"advapi32.dll", "OpenProcessToken", Ret<3, 0>},
-    {"user32.dll", "GetParent", Ret<1, 0>},
-    {"dsound.dll", "DirectSoundEnumerateA", ds_DirectSoundEnumerateA},
-    {"dsound.dll", "DirectSoundCaptureCreate8", Ret<3, 0x88780078u>}, {"dsound.dll", "DirectSoundCaptureCreate", Ret<3, 0x88780078u>},
-    {"dsound.dll", "DirectSoundCaptureEnumerateA", Ret<2, 0>}, {"user32.dll", "MessageBoxW", Ret<4, 1>}, {"user32.dll", "EnumDisplayDevicesA", Ret<4, 0>},
-    {"cudart32_30_9.dll", "__cudaRegisterFatBinary", cu_RegisterFatBinary}, {"cudart32_30_9.dll", "cudaCreateChannelDesc", cu_CreateChannelDesc},
-    {"cudart32_30_9.dll", "cudaGetLastError", Ret<0, 0>}, {"cudart32_30_9.dll", "cudaGetDeviceCount", cu_GetDeviceCount},
-    {"cudart32_30_9.dll", "cudaBindTexture", Ret<5, 38>},
-    {"cudart32_30_9.dll", "cudaUnbindTexture", Ret<1, 38>},
-    {"cudart32_30_9.dll", "cudaMemcpyToSymbolAsync", Ret<6, 38>},
-    {"cudart32_30_9.dll", "__cudaRegisterFunction", Ret<10, 0>},
-    {"cudart32_30_9.dll", "__cudaRegisterShared", Ret<2, 0>},
-    {"cudart32_30_9.dll", "__cudaRegisterTexture", Ret<7, 0>},
-    {"cudart32_30_9.dll", "__cudaRegisterVar", Ret<8, 0>},
-    {"cudart32_30_9.dll", "cudaSetupArgument", Ret<3, 38>},
-    {"cudart32_30_9.dll", "cudaLaunch", Ret<1, 38>},
-    {"cudart32_30_9.dll", "__cudaUnregisterFatBinary", Ret<1, 0>},
-    {"cudart32_30_9.dll", "cudaMemset", Ret<3, 38>},
-    {"cudart32_30_9.dll", "cudaMallocHost", Ret<2, 38>},
-    {"cudart32_30_9.dll", "cudaMalloc", Ret<2, 38>},
-    {"cudart32_30_9.dll", "cudaFreeHost", Ret<1, 38>},
-    {"cudart32_30_9.dll", "cudaFree", Ret<1, 38>},
-    {"cudart32_30_9.dll", "cudaEventSynchronize", Ret<1, 38>},
-    {"cudart32_30_9.dll", "cudaEventElapsedTime", Ret<3, 38>},
-    {"cudart32_30_9.dll", "cudaEventQuery", Ret<1, 38>},
-    {"cudart32_30_9.dll", "cudaEventRecord", Ret<2, 38>},
-    {"cudart32_30_9.dll", "cudaEventCreate", Ret<1, 38>},
-    {"cudart32_30_9.dll", "cudaGetDeviceProperties", Ret<2, 38>},
-    {"cudart32_30_9.dll", "cudaMemcpyAsync", Ret<5, 38>},
-    {"cudart32_30_9.dll", "cudaThreadSynchronize", Ret<0, 38>},
-    {"cudart32_30_9.dll", "cudaMemcpy", Ret<4, 38>},
-    {"cudart32_30_9.dll", "cudaConfigureCall", Ret<8, 38>},
+     {"user32.dll", "MessageBoxW", Ret<4, 1>},
     {"wsock32.dll", "WSAStartup", Ret<2, 10091>}, {"wsock32.dll", "WSAGetLastError", Ret<0, 10061>},
     {"wsock32.dll", "socket", Ret<3, 0xffffffffu>}, {"wsock32.dll", "closesocket", Ret<1, 0xffffffffu>},
     {"wsock32.dll", "connect", Ret<3, 0xffffffffu>}, {"wsock32.dll", "recv", Ret<4, 0xffffffffu>},
@@ -426,30 +197,13 @@ const ImportDef kM2[] = {
     {"wsock32.dll", "gethostbyname", Ret<1, 0>}, {"wsock32.dll", "gethostbyaddr", Ret<3, 0>},
     {"wsock32.dll", "inet_addr", Ret<1, 0xffffffffu>}, {"wsock32.dll", "htons", ws_htons},
     {"kernel32.dll", "HeapValidate", Ret<3, 1>}, {"kernel32.dll", "HeapWalk", Ret<2, 0>},
-    {"version.dll", "GetFileVersionInfoSizeA", v_GetFileVersionInfoSizeA}, {"version.dll", "GetFileVersionInfoA", v_GetFileVersionInfoA},
-    {"version.dll", "VerQueryValueA", v_VerQueryValueA},
-    {"kernel32.dll", "OpenMutexA", RetNull<3, 2>}, {"kernel32.dll", "OpenEventA", RetNull<3, 2>},
-    {"kernel32.dll", "OpenFileMappingA", RetNull<3, 2>}, {"kernel32.dll", "CreateFileMappingA", RetNull<6, 5>},
     {"kernel32.dll", "FatalAppExitA", Ret<2, 0>}, {"kernel32.dll", "WriteConsoleA", Ret<5, 1>},
     {"kernel32.dll", "CreatePipe", RetNull<4, 5>}, {"kernel32.dll", "CreateProcessA", RetNull<10, 5>},
     {"kernel32.dll", "CreateProcessW", RetNull<10, 5>}, {"kernel32.dll", "SetFileTime", Ret<4, 1>},
-    {"kernel32.dll", "SetWaitableTimer", Ret<6, 1>}, {"kernel32.dll", "CreateWaitableTimerA", RetNull<3, 5>},
     {"kernel32.dll", "GetExitCodeProcess", Ret<2, 0>}, {"kernel32.dll", "SetEnvironmentVariableW", Ret<2, 1>},
-    {"kernel32.dll", "SystemTimeToTzSpecificLocalTime", Ret<3, 0>}, {"kernel32.dll", "SearchPathA", RetNull<6, 2>},
     {"kernel32.dll", "LoadResource", RetNull<2, 1813>}, {"kernel32.dll", "LockResource", Ret<1, 0>},
     {"kernel32.dll", "SizeofResource", RetNull<2, 1813>}, {"kernel32.dll", "FindResourceW", RetNull<3, 1813>},
-    {"kernel32.dll", "FindResourceExA", RetNull<4, 1813>}, {"kernel32.dll", "GetModuleHandleExA", k_GetModuleHandleExA},
-    {"kernel32.dll", "lstrcmpiW", k_lstrcmpiW},
-    {"user32.dll", "wvsprintfW", Ret<3, 0>}, {"user32.dll", "IsDialogMessageA", Ret<2, 0>},
-    {"user32.dll", "MsgWaitForMultipleObjects", Ret<5, 0x102>}, {"user32.dll", "RegisterWindowMessageA", Ret<1, 0xC001>},
-    {"user32.dll", "SendInput", Ret<3, 0>}, {"user32.dll", "LoadBitmapA", Ret<2, 0>},
-    {"user32.dll", "MonitorFromRect", Ret<2, 0x10001>}, {"user32.dll", "LoadStringA", Ret<4, 0>},
-    {"gdi32.dll", "BitBlt", Ret<9, 1>},
-    {"user32.dll", "EnumDisplaySettingsA", u_EnumDisplaySettingsA},
-    {"advapi32.dll", "CryptSignHashA", Ret<6, 0>}, {"advapi32.dll", "CryptGetUserKey", Ret<3, 0>},
-    {"advapi32.dll", "CryptExportKey", Ret<6, 0>},
-    {"shell32.dll", "SHGetFolderPathA", sh_SHGetFolderPathA}, {"shell32.dll", "ShellExecuteA", Ret<6, 33>},
-    {"ole32.dll", "CLSIDFromString", Ret<2, 0x80070057>}, {"ole32.dll", "PropVariantClear", Ret<1, 0>},
+    {"user32.dll", "SendInput", Ret<3, 0>},
     {"ole32.dll", "CoInitializeEx", Ret<2, 0>}, {"ole32.dll", "CoTaskMemFree", Ret<1, 0>},
     {"ole32.dll", "CoSetProxyBlanket", Ret<8, 0>}, {"ole32.dll", "StringFromGUID2", Ret<3, 0>},
     {"oleaut32.dll", "SysAllocString", o_SysAllocString}, {"oleaut32.dll", "SysFreeString", o_SysFreeString},
@@ -491,14 +245,7 @@ void MemmoveStatsLog() {
     g_memmove.clear();
 }
 }  // namespace native
-// FMOD's MPEG decoder, polyphase synthesis (mpg123's synth_1to1): 36% of the mixer thread as recompiled x87.
-// thiscall (this unused), stack: b0 (float*), bo1, step (shorts between samples), out (short*); ret 0x10.
-static inline int16_t SynthClip(float v, double scale) {
-    long r = lrint(double(v) * scale);
-    return int16_t(r > 0x7fff ? 0x7fff : r < -0x8000 ? -0x8000 : r);
-}
-
-// Game state for the touch controls and autoplay (1 player, 2 vehicle, 4 movie, 8 known, 16 menu background).
+// Game state for the touch controls and autoplay (1 player on foot, 4 movie, 8 state known).
 // shortcut: always "unknown" until the UE3 state is read from the engine; touch layout stays on the default.
 namespace native {
 extern std::atomic<uint64_t> g_frames;  // d3d9.cpp
@@ -512,7 +259,7 @@ void ProbeLog(const char* what, int v) {
     last[what] = v;
     Log("probe: frame %llu %s = %d", (unsigned long long)g_frames.load(), what, v);
 }
-// For the touch layout (1 player on foot, 4 movie, 8 known, 16 menu).
+// For the touch layout.
 std::atomic<uint64_t> g_mouse_poll_frame{0};
 extern std::atomic<uint64_t> g_bink_frame;  // bink.cpp
 int GameStateBits() {

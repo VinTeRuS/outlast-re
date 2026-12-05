@@ -90,16 +90,14 @@ struct TraceInfo {
     uint32_t last_ecx = 0, last_ret = 0, last_eax = 0, last_edx = 0, last_esi = 0, last_ebx = 0;
     std::map<uint32_t, uint64_t> rets;  // return address -> calls
     bool log = false;                   // every call goes to fnlog.txt
-    bool lua = false;                   // a Lua C function: record its arguments
     std::vector<uint32_t> watch;        // guest addresses whose dwords are recorded at each call
     std::string watched;
-    std::string lua_args;
 };
 std::map<uint32_t, TraceInfo> g_traced;
 }  // namespace
-void native::TraceAdd(uint32_t va, bool lua) {
+void native::TraceAdd(uint32_t va) {
     std::lock_guard<std::mutex> l(g_trace_mutex);
-    g_traced[va].lua = lua;
+    g_traced[va];
     g_recomp_trace = 1;
 }
 void native::TraceWatch(uint32_t va, uint32_t addr) {
@@ -125,7 +123,6 @@ std::string native::TraceDump(bool reset) {
         snprintf(b, sizeof b, "f_%08x calls %llu eax=%x ecx=%x edx=%x esi=%x ebx=%x ret=%x args %x %x %x %x\n", va, (unsigned long long)t.calls, t.last_eax,
                  t.last_ecx, t.last_edx, t.last_esi, t.last_ebx, t.last_ret, t.last_args[0], t.last_args[1], t.last_args[2], t.last_args[3]);
         out += b;
-        if (!t.lua_args.empty()) out += "    lua args: " + t.lua_args + "\n";
         if (!t.watched.empty()) out += "    watched: " + t.watched + "\n";
         for (auto& [ra, n] : t.rets) {
             snprintf(b, sizeof b, "    from %08x: %llu\n", ra, (unsigned long long)n);
@@ -159,7 +156,6 @@ extern "C" void RecompTrace(Ctx* c, uint32_t va) {
     t.last_ebx = c->ebx;
     t.last_ret = R32(c->esp);
     if (t.rets.size() < 16 || t.rets.count(t.last_ret)) ++t.rets[t.last_ret];
-    if (t.lua) t.lua_args = native::DebugLuaArgs();
     if (!t.watch.empty()) {
         t.watched.clear();
         for (uint32_t a : t.watch) {

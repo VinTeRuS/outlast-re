@@ -148,6 +148,7 @@ void k_DeleteTimerQueueTimer(Ctx* c) {
     if (!ok) SetLastError(87);
     Return(c, ok, 3);
 }
+
 void k_DeleteTimerQueueEx(Ctx* c) {  // (queue, completion): cancels the queue's timers, waiting for running callbacks
     std::vector<uint32_t> ids;
     {
@@ -552,7 +553,6 @@ const ImportDef kDefs[] = {
     K(GetEnvironmentVariableW), K(FormatMessageW), K(GetComputerNameW), K(OutputDebugStringW), K(lstrlenA),
     K(GetDateFormatW), K(GetTimeFormatW), K(GetThreadTimes), K(LocalFileTimeToFileTime), K(OpenEventW), K(PulseEvent),
     K(SignalObjectAndWait), K(CreateSemaphoreW), K(FreeLibraryAndExitThread), K(RtlCaptureContext),
-    {"kernel32.dll", "DeleteTimerQueue", Ret<1, 1>},
     {"kernel32.dll", "RtlCaptureStackBackTrace", Ret<4, 0>},
     {"kernel32.dll", "GetProcessId", Ret<1, 0x1000>},
     {"kernel32.dll", "DisableThreadLibraryCalls", Ret<1, 1>},
@@ -578,8 +578,7 @@ const ImportDef kDefs[] = {
     {"ole32.dll", "CoCreateGuid", o_CoCreateGuid}, {"ole32.dll", "CoTaskMemAlloc", o_CoTaskMemAlloc},
     {"ole32.dll", "CoFreeUnusedLibraries", Ret<0, 0>},
     {"oleaut32.dll", "SysAllocStringByteLen", o_SysAllocStringByteLen}, {"oleaut32.dll", "SysStringLen", o_SysStringLen},
-    // by ordinal (GetProcAddress(oleaut32, 7) etc.)
-    {"oleaut32.dll", "#7", o_SysStringLen}, {"oleaut32.dll", "#150", o_SysAllocStringByteLen},
+    {"oleaut32.dll", "#7", o_SysStringLen}, {"oleaut32.dll", "#150", o_SysAllocStringByteLen},  // by ordinal
     {"shell32.dll", "CommandLineToArgvW", sh_CommandLineToArgvW},
     {"advapi32.dll", "RegEnumKeyExA", Ret<8, 259>},     // ERROR_NO_MORE_ITEMS
     {"advapi32.dll", "RegQueryInfoKeyW", Ret<12, 6>},   // ERROR_INVALID_HANDLE

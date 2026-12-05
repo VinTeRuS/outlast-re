@@ -44,27 +44,8 @@ void Seed() {
     if (done) return;
     done = true;
     auto sz = [](const char* s) { return Value{1, std::string(s) + '\0'}; };
-    auto dw = [](uint32_t v) { return Value{4, std::string(reinterpret_cast<const char*>(&v), 4)}; };
-    // What the GOG installer writes (32-bit view), with the game root at kGuestGameDir. The language follows the
-    // install; outlastre.ini `locale = en-us` switches it.
-    static const std::string locale = Setting("locale", "ru-ru");
-    auto& k = g_keys["hklm\\software\\electronic arts\\spore"];
-    k["appdir"] = sz("Outlast");
-    k["datadir"] = sz("C:\\Game\\Data");
-    k["installcompleted"] = dw(1);
-    k["installloc"] = sz("C:\\Game");
-    k["locale"] = sz(locale.c_str());
-    k["playerdir"] = sz("Outlast");
-    k["reindexyesorno"] = dw(0);
+    // PhysXCore looks for its install folder here (the game root is kGuestGameDir).
     g_keys["hklm\\software\\ageia technologies"]["physxcore path"] = sz("C:\\Game\\physx");
-    auto& ep1 = g_keys["hklm\\software\\electronic arts\\spore_ep1"];
-    ep1["addonid"] = dw(2);
-    ep1["datadir"] = sz("C:\\Game\\DataEP1\\");
-    ep1["packid"] = dw(0x07a7f786u);
-    auto& bp1 = g_keys["hklm\\software\\electronic arts\\spore creepy and cute parts pack"];
-    bp1["addonid"] = dw(1);
-    bp1["datadir"] = sz("C:\\Game\\bp1content\\");
-    bp1["packid"] = dw(0x06f4b5d1u);
 }
 
 uint32_t OpenPath(uint32_t parent, const std::string& sub, bool create) {
@@ -91,17 +72,6 @@ A(RegOpenKeyExA) {
     if (!h) Log("RegOpenKeyExA(%08x, \"%s\") -> not found", Arg(c, 0), Arg(c, 1) ? Str(Arg(c, 1)) : "");
     if (h) W32(Arg(c, 4), h);
     Return(c, h ? 0 : 2, 5);  // ERROR_FILE_NOT_FOUND
-}
-A(RegOpenKeyA) {
-    uint32_t h = Open(Arg(c, 0), Arg(c, 1), false);
-    if (h) W32(Arg(c, 2), h);
-    Return(c, h ? 0 : 2, 3);
-}
-A(RegCreateKeyExA) {
-    uint32_t h = Open(Arg(c, 0), Arg(c, 1), true);
-    W32(Arg(c, 7), h);
-    if (Arg(c, 8)) W32(Arg(c, 8), 2);  // REG_OPENED_EXISTING_KEY
-    Return(c, h ? 0 : 2, 9);
 }
 A(RegCloseKey) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -134,36 +104,6 @@ A(RegQueryValueExA) {
     if (size_out) W32(size_out, need);
     Return(c, 0, 6);
 }
-A(RegSetValueExA) {
-    std::string path = RootName(Arg(c, 0));
-    std::string name = Arg(c, 1) ? Lower(Str(Arg(c, 1))) : "";
-    static const bool trace = SettingInt("trace_registry", 0) != 0;
-    if (trace) Log("RegSetValueExA(%s\\%s, type %u, %u bytes, dword %u)", path.c_str(), name.c_str(), Arg(c, 3),
-                   Arg(c, 5), Arg(c, 5) >= 4 ? R32(Arg(c, 4)) : 0);
-    std::lock_guard<std::mutex> lock(g_mutex);
-    g_keys[path][name] = Value{Arg(c, 3), std::string(Str(Arg(c, 4)), Arg(c, 5))};
-    Return(c, 0, 6);
-}
-A(RegEnumKeyA) { Return(c, 259, 4); }  // ERROR_NO_MORE_ITEMS
-
-// CryptoAPI: the engine uses it for online features and random seeds only.
-A(CryptAcquireContextA) {
-    W32(Arg(c, 0), 0x3000);
-    Return(c, 1, 5);
-}
-A(CryptReleaseContext) { Return(c, 1, 2); }
-A(CryptGenRandom) {
-    uint32_t buf = Arg(c, 2);
-    for (uint32_t i = 0; i < Arg(c, 1); ++i) W8(buf + i, uint8_t(rand()));
-    Return(c, 1, 3);
-}
-A(CryptCreateHash) { Return(c, 0, 5); }
-A(CryptHashData) { Return(c, 0, 4); }
-A(CryptGetHashParam) { Return(c, 0, 5); }
-A(CryptDestroyHash) { Return(c, 1, 1); }
-A(CryptImportKey) { Return(c, 0, 6); }
-A(CryptEncrypt) { Return(c, 0, 7); }
-A(CryptDestroyKey) { Return(c, 1, 1); }
 
 // Wide variants: names in UTF-16; string values are stored as UTF-8 and handed back as UTF-16.
 A(RegOpenKeyExW) {
@@ -208,7 +148,6 @@ A(RegQueryValueExW) {
     if (size_out) W32(size_out, need);
     Return(c, 0, 6);
 }
-A(RegEnumKeyExW) { Return(c, 259, 8); }  // ERROR_NO_MORE_ITEMS
 void PutUserName(uint32_t buf, uint32_t size_ptr, bool wide) {
     const char* name = "Player";
     uint32_t cap = R32(size_ptr), need = uint32_t(strlen(name)) + 1;
@@ -218,28 +157,17 @@ void PutUserName(uint32_t buf, uint32_t size_ptr, bool wide) {
     }
     W32(size_ptr, need);
 }
-A(GetUserNameA) {
-    PutUserName(Arg(c, 0), Arg(c, 1), false);
-    Return(c, 1, 2);
-}
 A(GetUserNameW) {
     PutUserName(Arg(c, 0), Arg(c, 1), true);
     Return(c, 1, 2);
 }
-// Event log: accepted and dropped (the game reports crashes there).
-A(RegisterEventSourceA) { Return(c, 0x4000u, 2); }
-A(ReportEventA) { Return(c, 1, 9); }
-A(DeregisterEventSource) { Return(c, 1, 1); }
 
 #undef A
 
 #define E(name) {"advapi32.dll", #name, a_##name}
 const ImportDef kAdvapi32[] = {
-    E(RegOpenKeyExA), E(RegOpenKeyA), E(RegCreateKeyExA), E(RegCloseKey), E(RegQueryValueExA), E(RegSetValueExA),
-    E(RegEnumKeyA), E(CryptAcquireContextA), E(CryptReleaseContext), E(CryptGenRandom), E(CryptCreateHash),
-    E(CryptHashData), E(CryptGetHashParam), E(CryptDestroyHash), E(CryptImportKey), E(CryptEncrypt),
-    E(CryptDestroyKey), E(RegOpenKeyExW), E(RegQueryValueExW), E(RegEnumKeyExW), E(GetUserNameA), E(GetUserNameW),
-    E(RegisterEventSourceA), E(ReportEventA), E(DeregisterEventSource),
+    E(RegOpenKeyExA),   E(RegCloseKey), E(RegQueryValueExA),
+     E(RegOpenKeyExW), E(RegQueryValueExW),   E(GetUserNameW),
 };
 #undef E
 ImportRegistrar g_advapi32(kAdvapi32);

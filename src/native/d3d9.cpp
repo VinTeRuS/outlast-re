@@ -3,6 +3,8 @@
 #include <sys/sysinfo.h>
 #endif
 #include <sys/stat.h>
+#include <sys/resource.h>
+#include <sched.h>
 // D3D9 for the native host: the engine's COM calls are forwarded to DXVK (D3D9 on Vulkan, built natively).
 //
 // Guest objects are 16-byte blocks in guest memory: [0] guest vtable (thunk addresses), [4] index of the host
@@ -105,9 +107,8 @@ T* Host(uint32_t guest) {
     return static_cast<T*>(g_hosts.Get(R32(guest + 4)));
 }
 
-// An object pointer the game passes as an argument (SetTexture, SetStreamSource, ...). Battlefront II sometimes hands over a
-// stale raster's pointer that is no wrapper at all: logged and treated as NULL (valid for those calls) instead of
-// reading a host slot out of garbage.
+// An object pointer the game passes as an argument (SetTexture, SetStreamSource, ...). A pointer that is no
+// wrapper at all is logged and treated as NULL (valid for those calls) instead of reading a host slot out of garbage.
 template <typename T>
 T* Unwrap(uint32_t guest) {
     if (!guest) return nullptr;
@@ -536,10 +537,29 @@ uint32_t RectRows(const D3DSURFACE_DESC& d, const RECT* r) {
 
 // lock_stats: where DXVK's texture LockRect time goes, by format/size/pool/kind; the top 6 every 2000 locks (which
 // plain locks wait for the GPU on the phone: the render thread spent a third of its time there).
-void LockTime(const D3DSURFACE_DESC& d, bool rect, DWORD flags, std::chrono::steady_clock::duration took) {
+uint64_t ThreadCpuNs() {
+    timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+}
+// Context switches of this thread so far: voluntary (it waited on something) and involuntary (the scheduler took
+// the core away), packed as voluntary << 32 | involuntary.
+uint64_t ThreadSwitches() {
+    rusage ru{};
+    getrusage(RUSAGE_THREAD, &ru);
+    return uint64_t(ru.ru_nvcsw) << 32 | uint32_t(ru.ru_nivcsw);
+}
+std::atomic<uint64_t> g_lock_vcsw{0}, g_lock_ivcsw{0};
+void NoteSwitches(uint64_t before) {
+    const uint64_t after = ThreadSwitches();
+    g_lock_vcsw += (after >> 32) - (before >> 32);
+    g_lock_ivcsw += uint32_t(after) - uint32_t(before);
+}
+void LockTime(const D3DSURFACE_DESC& d, bool rect, DWORD flags, std::chrono::steady_clock::duration took,
+              uint64_t cpu_ns) {
     static const bool stats = SettingInt("lock_stats", 0) != 0;
     if (!stats) return;
-    struct Acc { uint64_t n = 0, ns = 0; };
+    struct Acc { uint64_t n = 0, ns = 0, cpu = 0; };
     static std::mutex m;
     static std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, int>, Acc> acc;
     static uint32_t calls = 0;
@@ -548,17 +568,20 @@ void LockTime(const D3DSURFACE_DESC& d, bool rect, DWORD flags, std::chrono::ste
     Acc& a = acc[{uint32_t(d.Format), d.Width, d.Height, uint32_t(d.Pool), kind}];
     ++a.n;
     a.ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(took).count());
+    a.cpu += cpu_ns;
     if (++calls % 2000) return;
     std::vector<std::pair<uint64_t, std::string>> top;
     static const char* kinds[] = {"whole-ro", "whole-disc", "whole-plain", "rect-ro", "rect-disc", "rect-plain"};
     for (auto& [k, v] : acc) {
         char s[128];
-        snprintf(s, sizeof s, "fmt %u %ux%u pool %u %s: %llu locks %.1f ms", std::get<0>(k), std::get<1>(k), std::get<2>(k),
-                 std::get<3>(k), kinds[std::get<4>(k)], (unsigned long long)v.n, v.ns / 1e6);
+        snprintf(s, sizeof s, "fmt %u %ux%u pool %u %s: %llu locks %.1f ms (cpu %.1f ms)", std::get<0>(k), std::get<1>(k),
+                 std::get<2>(k), std::get<3>(k), kinds[std::get<4>(k)], (unsigned long long)v.n, v.ns / 1e6, v.cpu / 1e6);
         top.push_back({v.ns, s});
     }
     std::sort(top.rbegin(), top.rend());
     for (size_t i = 0; i < top.size() && i < 6; ++i) Log("locktime #%zu %s", i + 1, top[i].second.c_str());
+    Log("locktime: context switches inside LockRect: %llu voluntary, %llu involuntary; render thread on cpu %d",
+        (unsigned long long)g_lock_vcsw.exchange(0), (unsigned long long)g_lock_ivcsw.exchange(0), sched_getcpu());
     acc.clear();
 }
 
@@ -1018,17 +1041,23 @@ M(IDirect3DDevice9, GetDisplayMode) {
 
 bool WaitForWindow(int seconds);  // below, with the surface state
 
+constexpr uint32_t kSamplerStages = 16, kSamplerTypes = 14;  // pixel samplers; vertex/dmap ones (256+) pass through
+uint32_t g_sampler_cache[kSamplerStages][kSamplerTypes];          // value + 1; render thread only
+bool g_state_blocks_used;
+void ForgetSamplerCache() { memset(g_sampler_cache, 0, sizeof g_sampler_cache); }
 M(IDirect3D9, CreateDevice) {
+    ForgetSamplerCache();
     D3DPRESENT_PARAMETERS pp = ToHost(Arg(c, 5));
     IDirect3DDevice9* dev = nullptr;
     // The Vulkan surface needs the window on screen: if the player switched to another app during startup, the
     // device would fail with a lost surface. Wait for the window, and retry a failure that happened while it was gone.
     HRESULT hr = D3DERR_INVALIDCALL;
+    const uint32_t flags = Arg(c, 4);
     for (int attempt = 0; attempt < 5; ++attempt) {
         WaitForWindow(600);
         D3DPRESENT_PARAMETERS try_pp = pp;
         hr = Host<IDirect3D9>(Arg(c, 0))->CreateDevice(Arg(c, 1), D3DDEVTYPE(Arg(c, 2)), HostHwnd(Arg(c, 3)),
-                                                     Arg(c, 4), &try_pp, &dev);
+                                                     flags, &try_pp, &dev);
         if (SUCCEEDED(hr)) {
             pp = try_pp;
             break;
@@ -1039,9 +1068,9 @@ M(IDirect3D9, CreateDevice) {
         }
         break;  // failed with the window on screen: a real driver problem
     }
-    Log("CreateDevice %ux%u fmt %u windowed %u msaa %u/%u interval %u -> %08x", pp.BackBufferWidth,
+    Log("CreateDevice %ux%u fmt %u windowed %u msaa %u/%u interval %u flags %x -> %08x", pp.BackBufferWidth,
         pp.BackBufferHeight, pp.BackBufferFormat, pp.Windowed, pp.MultiSampleType, pp.MultiSampleQuality,
-        pp.PresentationInterval, uint32_t(hr));
+        pp.PresentationInterval, flags, uint32_t(hr));
     // The engine does not check: without a device it crashes on the next call. The DXVK log says why it failed.
     if (FAILED(hr) && pp.MultiSampleType != D3DMULTISAMPLE_NONE) {
         // The engine probes multisampling by creating test devices until one fails: that is an answer, not an error.
@@ -1081,12 +1110,10 @@ M(IDirect3DDevice9, CreateAdditionalSwapChain) {
     W32(Arg(c, 2), SUCCEEDED(hr) ? Wrap(sc) : 0);
     Return(c, uint32_t(hr), 3);
 }
-void AbPoll(uint64_t frame);
-void EnvFrameReset();
-extern int g_ab;
 M(IDirect3DDevice9, Reset) {
     D3DPRESENT_PARAMETERS pp = ToHost(Arg(c, 1));
     DrainGraves(true);
+    ForgetSamplerCache();
     HRESULT hr = Host<IDirect3DDevice9>(Arg(c, 0))->Reset(&pp);
     Log("Reset %ux%u msaa %u/%u interval %u -> %08x", pp.BackBufferWidth, pp.BackBufferHeight, pp.MultiSampleType,
         pp.MultiSampleQuality, pp.PresentationInterval, uint32_t(hr));
@@ -1252,10 +1279,6 @@ extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_GameSurface_nativeSurf
 bool WaitForWindow(int) { return true; }
 #endif
 
-// Battlefront II waits for the GPU at the end of a frame by calling GetData on an event query in a tight loop (millions of
-// calls a second on the desktop). The answer is the same, but polling costs a whole core and battery on a phone:
-// only the first miss of a streak flushes (D3DGETDATA_FLUSH makes DXVK submit), later misses yield the core and,
-// for a longer wait, sleep a little.
 // fake_gpu = <vendor hex>:<device hex>:<description> (OUTLASTRE_FAKE_GPU): report another adapter to the game, to
 // reproduce on the desktop what the game does with a phone GPU (its configuration scripts pick settings by vendor
 // and device id).
@@ -1311,109 +1334,17 @@ M(IDirect3D9, GetAdapterIdentifier) {
     Return(c, uint32_t(r), 4);
 }
 
-bool SkipOcclusionPass();
-extern bool g_rt_is_occlusion;
-// Render variants switchable in one scene (AbPoll below): the one named in the file ab_off is active.
-enum AbMode { kAbNone, kAbAniso, kAbPrepass, kAbPost, kAbShadows, kAbEnv, kAbOccWait };
-extern int g_ab;
-extern std::atomic<uint32_t> g_occ_pending, g_occ_pending_total, g_env_skipped, g_shadow_skipped;
-// Occlusion queries. Only those begun while the dropped occlusion pass is bound get a made-up answer ("visible");
-// the others (light coronas test their light's position against the depth buffer this way) keep their real result.
-// With query_nowait, a result that is not ready yet is answered with that query's previous result, not "visible":
-// "always visible" drew every lamp's glow through walls.
-struct QueryState {
-    bool faked = false;
-    uint64_t miss_frame = ~0ull;  // the frame of the last "not ready", and how many in that frame (spin detection)
-    uint32_t misses_this_frame = 0;
-};
-std::mutex g_query_mutex;
-std::unordered_map<IDirect3DQuery9*, QueryState> g_queries;
-void QueryIssued(IDirect3DQuery9* q, uint32_t flags) {
-    if (!(flags & D3DISSUE_BEGIN) || q->GetType() != D3DQUERYTYPE_OCCLUSION) return;
-    std::lock_guard<std::mutex> lock(g_query_mutex);
-    g_queries[q].faked = g_rt_is_occlusion && SkipOcclusionPass();
-}
 M(IDirect3DQuery9, GetData) {
     // Not timed: up to ~120k calls a second in busy scenes, and two clock reads each showed up in the profile.
     static thread_local uint32_t misses = 0;
-#ifdef __ANDROID__
-    static const bool nowait = SettingInt("query_nowait", 0) != 0;  // Mafia II tuning, off for Outlast
-#else
-    static const bool nowait = SettingInt("query_nowait", 0) != 0;
-#endif
     auto* q = Host<IDirect3DQuery9>(Arg(c, 0));
     DWORD flags = Arg(c, 3);
     // A flush on the first miss is usually enough; if the event was not yet submitted then (e.g. right after a device
     // reset), DXVK would never submit it while the game spins here, so flush again now and then.
     if (misses > 0 && (misses & 63) != 0) flags &= ~D3DGETDATA_FLUSH;
-    const D3DQUERYTYPE type = q->GetType();
-    QueryState* st = nullptr;
-    if (type == D3DQUERYTYPE_OCCLUSION) {
-        std::lock_guard<std::mutex> lock(g_query_mutex);
-        st = &g_queries[q];  // node-based map: the pointer stays valid
-        if (st->faked) {
-            if (Arg(c, 1) && Arg(c, 2) >= 4) W32(Arg(c, 1), 1000u);
-            Return(c, 0, 4);
-            return;
-        }
-    }
-    // Occlusion queries answered honestly (setting query_occlusion_honest, or the variant "occwait"): "not
-    // ready" goes back to the game, which then keeps its last visibility, as on a PC; the answer "visible" drew lamp
-    // coronas through walls.
-    // On by default on Android: the engine polls each query about once a frame and moves on when it is not ready (no
-    // spinning), so "not ready" costs nothing and the coronas stay behind walls.
-#ifdef __ANDROID__
-    static const bool occ_honest_setting = SettingInt("query_occlusion_honest", 0) != 0;  // same as the desktop
-#else
-    static const bool occ_honest_setting = SettingInt("query_occlusion_honest", 0) != 0;
-#endif
-    const bool occ_honest = type == D3DQUERYTYPE_OCCLUSION && (occ_honest_setting || g_ab == kAbOccWait);
-    const bool wait_free = nowait && !occ_honest;
-    // A query that already said "not ready" this frame says it again without asking DXVK: the game polls each one
-    // many times a frame, and every ask is a DXVK call. It may
-    // become ready a frame later than it would have.
-    static const bool repoll_cache = SettingInt("query_repoll_cache", 1) != 0;
-    if (occ_honest && st && repoll_cache) {
-        std::lock_guard<std::mutex> lock(g_query_mutex);
-        const uint64_t frame = g_frames.load(std::memory_order_relaxed);
-        if (st->miss_frame == frame && st->misses_this_frame < 64) {
-            ++st->misses_this_frame;
-            g_occ_pending.fetch_add(1, std::memory_order_relaxed);
-            g_occ_pending_total.fetch_add(1, std::memory_order_relaxed);
-            ++misses;
-            Return(c, uint32_t(S_FALSE), 4);
-            return;
-        }
-    }
-    HRESULT r = q->GetData(Ptr<void>(Arg(c, 1)), Arg(c, 2), wait_free ? 0 : flags);
-    if (r == S_FALSE && occ_honest) { g_occ_pending.fetch_add(1, std::memory_order_relaxed); g_occ_pending_total.fetch_add(1, std::memory_order_relaxed); }
-    // Some engine code (f_017ab360, in cutscenes and while streaming) spins on an occlusion query until it is ready,
-    // and on Mali that took 2-5 s a frame (render thread asleep in this loop, GPU idle). A query asked 64 times in one
-    // frame is being spun on, not polled once a frame: answer "visible" so the frame goes on.
-    bool spinning = false;
-    if (r == S_FALSE && occ_honest && st) {
-        std::lock_guard<std::mutex> lock(g_query_mutex);
-        const uint64_t frame = g_frames.load(std::memory_order_relaxed);
-        if (st->miss_frame == frame) ++st->misses_this_frame;
-        else st->miss_frame = frame, st->misses_this_frame = 1;
-        spinning = st->misses_this_frame >= 64;
-    }
-    if (spinning && Arg(c, 1) && Arg(c, 2) >= 4) {
-        W32(Arg(c, 1), 1000u);
-        r = S_OK;
-        static std::atomic<uint32_t> spun{0};
-        if (spun.fetch_add(1) < 5) Log("d3d9: occlusion query spun on, answered visible");
-    }
-    if (r == S_FALSE && wait_free) {
-        // The game waits on these every frame, and a GPU round trip on a phone's driver costs far more than on the
-        // desktop: the render thread sat here 92% of the time with the GPU idle. Answer at once: an event has
-        // "passed", an occlusion query saw pixels. (Repeating the query's previous answer instead made the player's car
-        // body vanish: the game reuses query objects for other things.)
-        if ((type == D3DQUERYTYPE_EVENT || type == D3DQUERYTYPE_OCCLUSION) && Arg(c, 1) && Arg(c, 2) >= 4) {
-            W32(Arg(c, 1), type == D3DQUERYTYPE_EVENT ? 1u : 1000u);
-            r = S_OK;
-        }
-    }
+    HRESULT r = q->GetData(Ptr<void>(Arg(c, 1)), Arg(c, 2), flags);
+    // Polling an unfinished query in a tight loop costs a whole core (and battery on a phone): later misses yield, and a
+    // longer wait sleeps a little.
     if (r == S_FALSE) {
         ++misses;
         if (misses > 256) std::this_thread::sleep_for(std::chrono::microseconds(100));
@@ -1472,7 +1403,7 @@ M(IDirect3DDevice9, Present) {
     ++g_present_count;
     ShaderPrewarmStep(Host<IDirect3DDevice9>(Arg(c, 0)));
 #ifdef __ANDROID__
-    // Mafia II renders on its own thread, which is the busiest one: it belongs on the big cores and in the hint session.
+    // The game renders on its own thread, which is the busiest one: it belongs on the big cores and in the hint session.
     static thread_local bool joined = false;
     if (!joined) {
         joined = true;
@@ -1600,17 +1531,14 @@ M(IDirect3DDevice9, Present) {
             LogCpuByThread(secs);
             last_thread = thread_s;
             last_proc = proc_s;
-            Log("perf: frame %llu, %.1f fps, lock copies %llu MB in %llu locks, %llu ms, occlusion not ready %u, cube-face draws dropped %u, shadow draws dropped %u", (unsigned long long)frame, double(frame - last_frame) / secs,
-                (unsigned long long)(g_shadow_bytes.exchange(0) >> 20), (unsigned long long)g_shadow_calls.exchange(0), (unsigned long long)(g_shadow_ns.exchange(0) / 1000000),
-                g_occ_pending_total.exchange(0), g_env_skipped.exchange(0), g_shadow_skipped.exchange(0));
+            Log("perf: frame %llu, %.1f fps, lock copies %llu MB in %llu locks, %llu ms", (unsigned long long)frame, double(frame - last_frame) / secs,
+                (unsigned long long)(g_shadow_bytes.exchange(0) >> 20), (unsigned long long)g_shadow_calls.exchange(0), (unsigned long long)(g_shadow_ns.exchange(0) / 1000000));
             last = now;
             last_frame = frame;
         }
     }
     if (!g_graves.empty()) DrainGraves(false);
     auto* dev = Host<IDirect3DDevice9>(Arg(c, 0));
-    AbPoll(frame);
-    EnvFrameReset();
     ::PinDxvkThreads();
     native::g_render_tid.store(uint32_t(gettid()), std::memory_order_relaxed);
     MaybeScreenshot(dev);
@@ -1650,14 +1578,27 @@ M(IDirect3DDevice9, SetSamplerState) {
         }
     }
     // max_aniso (default 16 = as the game asks): cap on anisotropic filtering, which the game sets to 16x on about
-    // half its samplers; the variant "aniso" caps it at 2.
+    // half its samplers.
     static const DWORD max_aniso = DWORD(SettingInt("max_aniso", 16));
     DWORD v = value;
     if (type == D3DSAMP_MAXANISOTROPY) {
-        DWORD cap = g_ab == 1 ? 2 : max_aniso;
+        const DWORD cap = max_aniso;
         if (v > cap) v = cap;
     }
-    Return(c, uint32_t(Host<IDirect3DDevice9>(Arg(c, 0))->SetSamplerState(Arg(c, 1), D3DSAMPLERSTATETYPE(type), v)), 4);
+    // UE3 sets ~20000 sampler states a frame, nearly all the value the sampler already has; each one costs a guest ->
+    // host call plus DXVK's own bookkeeping. Known values are skipped (off once the game uses state blocks, whose
+    // Apply would change states behind this cache; cleared on Reset). Setting sampler_cache.
+    static const bool cache_on = SettingInt("sampler_cache", 1) != 0;
+    const DWORD stage = Arg(c, 1);
+    if (cache_on && !g_state_blocks_used && type < kSamplerTypes && stage < kSamplerStages) {
+        uint32_t& slot = g_sampler_cache[stage][type];
+        if (slot == v + 1) {
+            Return(c, uint32_t(D3D_OK), 4);
+            return;
+        }
+        slot = v + 1;  // 0 = unknown
+    }
+    Return(c, uint32_t(Host<IDirect3DDevice9>(Arg(c, 0))->SetSamplerState(stage, D3DSAMPLERSTATETYPE(type), v)), 4);
 }
 // The engine's worker threads poll this before every buffer lock; DXVK answers D3D_OK for a windowed device but
 // takes the device lock first, so the polls queue up behind the render thread's draws and presents.
@@ -1829,10 +1770,13 @@ M(IDirect3DTexture9, LockRect) {
         HRESULT hr = AdaptedLockRect(t, level, copy, level, rect, Arg(c, 4), Arg(c, 2),
                                      [&](UINT host_level, D3DLOCKED_RECT* lr) {
                                          const auto t0 = std::chrono::steady_clock::now();
+                                         const uint64_t c0 = ThreadCpuNs(), sw = ThreadSwitches();
                                          HRESULT r = t->LockRect(host_level, lr, rect, Arg(c, 4));
+                                         const uint64_t c1 = ThreadCpuNs();
+                                         NoteSwitches(sw);
                                          D3DSURFACE_DESC d{};
                                          t->GetLevelDesc(host_level, &d);  // host format of the adapted level
-                                         LockTime(d, rect != nullptr, Arg(c, 4), std::chrono::steady_clock::now() - t0);
+                                         LockTime(d, rect != nullptr, Arg(c, 4), std::chrono::steady_clock::now() - t0, c1 - c0);
                                          return r;
                                      });
         Return(c, uint32_t(hr), 5);
@@ -1874,10 +1818,12 @@ M(IDirect3DTexture9, LockRect) {
     }
     const bool discard = plane_discard && plane;
     const auto t0 = std::chrono::steady_clock::now();
+    const uint64_t c0 = ThreadCpuNs(), sw = ThreadSwitches();
     HRESULT hr = t->LockRect(level, &lr, rect, discard ? flags | D3DLOCK_DISCARD : flags);
+    NoteSwitches(sw);
     if (discard && FAILED(hr)) hr = t->LockRect(level, &lr, rect, flags);  // the runtime refused DISCARD here
     else if (discard) flags |= D3DLOCK_DISCARD;
-    LockTime(desc, rect != nullptr, flags, std::chrono::steady_clock::now() - t0);
+    LockTime(desc, rect != nullptr, flags, std::chrono::steady_clock::now() - t0, ThreadCpuNs() - c0);
     LockRectCommon(c, t, level, hr, lr, desc, rect, flags, Arg(c, 2), 5);
 }
 M(IDirect3DTexture9, UnlockRect) {
@@ -2057,11 +2003,6 @@ std::string g_rt_key = "backbuffer";
 uint32_t g_cur_ps = 0, g_cur_vs = 0;
 std::set<uint32_t> g_skip_ps;
 std::map<uint32_t, RtStat> g_ps_stats, g_vs_stats;  // the depth pass, by shader
-// A trivial pixel shader (mov oC0, (1,0,0,0)) that the R32F depth pass uses for a few small draws. On Mali these draws
-// stall the GPU for most of a frame while the picture is the same without them, so they are dropped on Android
-// (setting skip_depth_ps = 0 keeps them).
-const uint32_t kSlowDepthPs[] = {0xf01be99e};
-std::vector<uint32_t> g_slow_handles;
 std::vector<uint32_t> g_skip_handles;  // skip_ps
 bool g_cur_ps_skip = false;
 std::map<uint32_t, uint32_t> g_shader_hash;  // guest handle -> FNV of the bytecode: handles change between runs
@@ -2151,8 +2092,6 @@ void ShaderCreated(bool pixel, uint32_t handle, uint32_t code) {
     }
     g_shader_hash[handle] = h;
     ShaderCatalogue(pixel, h, code, n);
-    for (uint32_t slow : kSlowDepthPs)
-        if (pixel && slow == h) g_slow_handles.push_back(handle);
     // skip_ps = hex hashes (comma separated): pixel shaders whose draws are dropped in every pass (a shader found
     // to stall the GPU for seconds by the GPU profiler's per-draw drill-down)
     static const std::vector<uint32_t> skip = [] {
@@ -2179,36 +2118,10 @@ void ShaderCreated(bool pixel, uint32_t handle, uint32_t code) {
     }
     Log("shader %s handle %08x hash %08x, %u tokens", pixel ? "ps" : "vs", handle, h, n);
 }
-// Switch between render variants in one scene (for comparisons in a single run): the file ab_off in the
-// working directory names the variant that is active now; it is read every 2 s, and each switch logs the fps of the
-// interval before it ("ab: ..."). Variants: aniso (no anisotropic filtering),
-// prepass (R32F depth pre-pass draws dropped), post (every target of at most 640 wide dropped), shadows (shadow map
-// draws dropped), env (one environment cube face a frame), occwait (honest occlusion queries).
-std::atomic<uint32_t> g_occ_pending{0}, g_occ_pending_total{0}, g_env_skipped{0}, g_shadow_skipped{0};  // occlusion results not ready when asked (honest mode)
-int g_ab = kAbNone;
-bool g_rt_is_small = false;   // a target of at most 640 wide that is not a shadow map's dummy (HDR, bloom, cube faces)
 bool g_rt_is_shadow = false;  // the 32x32 dummy colour target with a D16 shadow map of 512+ bound: a shadow map pass
-uint64_t g_ab_frame = 0;
-bool g_cur_ps_slow = false, g_rt_is_depth = false, g_rt_is_occlusion = false, g_rt_is_32 = false, g_ds_is_big = false;
+bool g_rt_is_32 = false;
 D3DSURFACE_DESC g_rt_desc;  // the bound colour target 0 (Width 0: none)
 D3DSURFACE_DESC g_ds_desc;  // the bound depth buffer (Width 0: none)
-// Environment cube maps. Every frame the engine renders its two reflection cube maps (128x128 and 32x32, 6 faces each,
-// 3 draws a face with a Clear): 12 render passes a frame, and on tiled mobile GPUs every pass has a fixed cost whatever
-// its size. Setting env_faces_per_frame (Android default 1, desktop 6 = all): only that
-// many faces of each cube are drawn in a frame, round-robin, so a cube is refreshed every 6/N frames; the other faces
-// keep their previous content (their draws and clears are dropped). Sky and distant scenery in a reflection change
-// slowly, so a refresh every 0.1-0.2 s is not visible.
-bool g_rt_is_env = false;    // colour target 0 is a face of a cube texture
-bool g_rt_env_skip = false;  // ... and that face is not drawn this frame
-std::unordered_map<void*, uint32_t> g_env_binds;  // cube texture -> faces bound this frame (render thread only)
-int EnvFacesPerFrame() {
-#ifdef __ANDROID__
-    static const int n = SettingInt("env_faces_per_frame", 6);  // Mafia II tuning, off for Outlast
-#else
-    static const int n = SettingInt("env_faces_per_frame", 6);
-#endif
-    return g_ab == kAbEnv ? 1 : (n < 1 ? 1 : n);
-}
 bool IsCubeFace(IDirect3DSurface9* s, IDirect3DCubeTexture9** cube_out = nullptr) {
     if (!s) return false;
     IDirect3DCubeTexture9* cube = nullptr;  // DXVK: a cube face's container is its cube texture, other surfaces answer no
@@ -2217,37 +2130,15 @@ bool IsCubeFace(IDirect3DSurface9* s, IDirect3DCubeTexture9** cube_out = nullptr
     if (cube_out) *cube_out = cube;
     return true;
 }
-// The derived pass flags, from colour target 0 and the depth buffer (set in either order by the engine).
+// The derived pass flag, from colour target 0 and the depth buffer (set in either order by the engine).
 void RtClassify() {
     g_rt_is_32 = g_rt_desc.Width == 32 && g_rt_desc.Height == 32;
-    g_rt_is_occlusion = g_rt_is_32 && !g_ds_is_big;
     g_rt_is_shadow = g_rt_is_32 && g_ds_desc.Format == D3DFMT_D16 && g_ds_desc.Width >= 512;
-    g_rt_is_small = g_rt_desc.Width != 0 && g_rt_desc.Width <= 640 && !g_rt_is_shadow;
-}
-// The 32x32 target takes the occlusion test draws (thousands of draws a frame).
-// Dropped on Android; the queries then always report "visible" (GetData), so nothing is culled by mistake.
-// The same 32x32 target is also the dummy colour buffer of the shadow map passes (depth 512x512 / 1024x1024 D16):
-// those must be drawn, or the shadow maps stay cleared and light shines through walls.
-bool SkipOcclusionPass() {
-#ifdef __ANDROID__
-    static const bool on = SettingInt("skip_occlusion_pass", 0) != 0;  // Mafia II only: Outlast needs its small targets
-#else
-    static const bool on = SettingInt("skip_occlusion_pass", 0) != 0;
-#endif
-    return on;
 }
 void PsChanged(uint32_t handle) {
     g_cur_ps = handle;
-#ifdef __ANDROID__
-    static const bool on = SettingInt("skip_depth_ps", 0) != 0;  // a Mafia II shader hash
-#else
-    static const bool on = SettingInt("skip_depth_ps", 0) != 0;
-#endif
-    g_cur_ps_slow = false;
     g_cur_ps_skip = false;
     for (uint32_t h : g_skip_handles) g_cur_ps_skip |= h == handle;  // usually empty
-    if (!on) return;
-    for (uint32_t h : g_slow_handles) g_cur_ps_slow |= h == handle;  // normally one entry; this runs on every shader change
 }
 std::string g_rt_skip;  // re-read from rt_skip.txt every 5 s: passes can be switched off in a running level
 bool GpuProfileOn();
@@ -2258,17 +2149,6 @@ void RtTrack(uint32_t index, IDirect3DSurface9* s) {
     if (index != 0) return;
     D3DSURFACE_DESC d{};
     g_rt_desc = s && SUCCEEDED(s->GetDesc(&d)) ? d : D3DSURFACE_DESC{};
-    g_rt_is_depth = g_rt_desc.Format == D3DFMT_R32F;
-    IDirect3DCubeTexture9* cube = nullptr;
-    g_rt_is_env = IsCubeFace(s, &cube);
-    g_rt_env_skip = false;
-    if (g_rt_is_env) {
-        const int per = EnvFacesPerFrame();
-        if (per < 6) {
-            const uint32_t idx = g_env_binds[cube]++;  // the k-th face of this cube bound this frame
-            g_rt_env_skip = int((idx + g_frames.load(std::memory_order_relaxed)) % 6) >= per;
-        }
-    }
     RtClassify();
     if (!RtStatsOn() && !GpuProfileOn()) return;
     char b[48] = "null";
@@ -2297,95 +2177,17 @@ IDirect3DSurface9* ShadowColorTarget(IDirect3DDevice9* dev, uint32_t index, IDir
     }
     return n;
 }
-void AbPoll(uint64_t frame) {
-    g_ab_frame = frame;
-    static auto last = std::chrono::steady_clock::now();
-    auto now = std::chrono::steady_clock::now();
-    if (now - last < std::chrono::seconds(2)) return;
-    last = now;
-    static const char* const kNames[] = {"none", "aniso", "prepass", "post", "shadows", "env", "occwait"};
-    int mode = kAbNone;
-    if (FILE* f = fopen("ab_off", "r")) {
-        char b[32] = "";
-        if (fgets(b, sizeof b, f)) {
-            b[strcspn(b, "\r\n ")] = 0;
-            for (int i = 1; i < int(sizeof kNames / sizeof *kNames); ++i) if (strcmp(b, kNames[i]) == 0) mode = i;
-        }
-        fclose(f);
-    }
-    if (mode == g_ab) return;
-    static auto since = now;
-    static uint64_t since_frame = frame;
-    double secs = std::chrono::duration<double>(now - since).count();
-    Log("ab: %s for %.0f s: %.1f fps (occlusion not ready %u times)", kNames[g_ab], secs, secs > 0 ? double(frame - since_frame) / secs : 0.0,
-        g_occ_pending.exchange(0));
-    since = now;
-    since_frame = frame;
-    g_ab = mode;
-}
-// Shadow maps refreshed every other frame. Outdoors the sun's shadow maps are a large part of the GPU frame (8 passes
-// of a few hundred draws). Setting shadow_far_every (default 1 =
-// off): shadow passes after the first shadow_near_maps (default 1, the nearest cascade comes first) are drawn only
-// every N-th frame, staggered; skipped ones keep last frame's map (draws and clears dropped). A depth map the game binds
-// more than once in a frame (shared between lights) is never skipped: its content would belong to another light.
-uint32_t g_shadow_seq = 0;                             // shadow passes bound this frame (render thread only)
-bool g_ds_shadow_skip = false;                         // the bound shadow map is not redrawn this frame
-std::unordered_map<void*, uint32_t> g_shadow_binds;    // depth map -> binds this frame
-std::unordered_set<void*> g_shadow_shared;             // depth maps bound twice in one frame: never skipped
-std::string g_shadow_order;                            // the frame's shadow passes, logged every 600 frames
-// Off (1) unless shadow_cache = 0: with the game's own shadow map cache on (m2_imports.cpp Hook_RendererSetup) a far
-// map is drawn only when it changed, and dropping that draw would leave it stale until the next change.
-int ShadowFarEvery() {
-    static const int n = SettingInt("shadow_cache", 1) != 0 ? 1 : SettingInt("shadow_far_every", 1);
-    return n < 1 ? 1 : n;
-}
 void DsTrack(IDirect3DSurface9* s) {
     D3DSURFACE_DESC d{};
-    g_ds_is_big = s && SUCCEEDED(s->GetDesc(&d)) && d.Width > 32;
-    g_ds_desc = s ? d : D3DSURFACE_DESC{};
-    g_ds_shadow_skip = false;
-    if (s && d.Format == D3DFMT_D16 && d.Width >= 512) {
-        const uint32_t seq = g_shadow_seq++;
-        if (++g_shadow_binds[s] > 1) g_shadow_shared.insert(s);
-        static const int near_maps = SettingInt("shadow_near_maps", 1);
-        const int every = ShadowFarEvery();
-        const uint64_t frame = g_frames.load(std::memory_order_relaxed);
-        g_ds_shadow_skip = every > 1 && int(seq) >= near_maps && !g_shadow_shared.count(s) &&
-                           (frame + seq) % uint64_t(every) != 0;
-        if (frame % 600 == 0) {
-            char b[64];
-            snprintf(b, sizeof b, " %u:%p:%u%s", seq, (void*)s, d.Width, g_ds_shadow_skip ? "(skip)" : "");
-            g_shadow_order += b;
-        }
-    }
+    g_ds_desc = s && SUCCEEDED(s->GetDesc(&d)) ? d : D3DSURFACE_DESC{};
     RtClassify();
-}
-void EnvFrameReset() {
-    g_env_binds.clear();
-    if (!g_shadow_order.empty()) {
-        Log("d3d9: shadow passes this frame:%s; shared maps %zu", g_shadow_order.c_str(), g_shadow_shared.size());
-        g_shadow_order.clear();
-    }
-    g_shadow_seq = 0;
-    g_shadow_binds.clear();
 }
 void GpuDrillDraw(uint32_t prims);
 bool RtSkip(uint32_t prims) {
     ++g_frame_draws;
     if (g_rt_is_shadow) ++g_frame_shadow_draws;
-    // The same draws also come in a 640x360 colour pass (after loads, in cutscenes), where they stall the GPU too.
-    if (g_cur_ps_slow) return true;
     if (g_cur_ps_skip) return true;
-    if (g_rt_env_skip) { g_env_skipped.fetch_add(1, std::memory_order_relaxed); return true; }  // a cube face that is not this frame's (env_faces_per_frame)
-    if (g_rt_is_shadow && g_ds_shadow_skip) { g_shadow_skipped.fetch_add(1, std::memory_order_relaxed); return true; }  // shadow_far_every
     if (g_gpu_capturing) { GpuDrillDraw(prims); ++g_gpu_draws; }
-    if (g_rt_is_occlusion && SkipOcclusionPass()) return true;
-    switch (g_ab) {
-        case kAbPrepass: if (g_rt_is_depth) return true; break;
-        case kAbPost: if (g_rt_is_small) return true; break;
-        case kAbShadows: if (g_rt_is_shadow) return true; break;
-        default: break;
-    }
     if (!RtStatsOn()) return false;
     RtStat& st = g_rt_stats[g_rt_key];
     ++st.draws;
@@ -2395,8 +2197,6 @@ bool RtSkip(uint32_t prims) {
     if (g_skip_ps.count(g_cur_ps)) return true;
     return g_rt_skip == "all" || (!g_rt_skip.empty() && g_rt_key.rfind(g_rt_skip, 0) == 0);
 }
-// Clear: dropped together with the draws of a skipped cube face (a cleared face would go black until its turn).
-bool ClearSkip() { return g_rt_env_skip || (g_rt_is_shadow && g_ds_shadow_skip); }
 void MemmoveStatsLog();  // game_imports.cpp
 void RtLog() {
     if (!RtStatsOn()) return;
@@ -2647,8 +2447,13 @@ void InstNote(size_t k, Ctx* c) {
 }
 bool g_api_timed;  // api_stats = 4: CPU time spent inside each method
 uint64_t g_api_ns[kApiSlots];
+bool g_state_block_slot[kApiSlots];  // BeginStateBlock / CreateStateBlock: the sampler cache must step aside
 template <size_t N> void ApiCounted(Ctx* c) {
     ++g_api_calls[N];
+    if (g_state_block_slot[N] && !g_state_blocks_used) {
+        g_state_blocks_used = true;
+        Log("d3d9: the game uses state blocks, sampler state cache off");
+    }
     if (g_api_trace) ApiTrace(N, c);
     if (g_inst_on) InstNote(N, c);
     if (g_red_on) RedHook(N, c);
@@ -2774,7 +2579,13 @@ struct Registrar {
             for (size_t k = 0; k < i.count; ++k) {
                 std::string n = std::string(i.name) + "::" + i.methods[k].name;
                 ImportFn fn = i.methods[k].fn;
-                if (count && k < kApiSlots) { g_api_fn[k] = fn; g_api_name[k] = i.methods[k].name; fn = g_api_counted[k]; }
+                if (count && k < kApiSlots) {
+                    g_api_fn[k] = fn;
+                    g_api_name[k] = i.methods[k].name;
+                    fn = g_api_counted[k];
+                    const std::string m = i.methods[k].name;
+                    g_state_block_slot[k] = m == "BeginStateBlock" || m == "CreateStateBlock";
+                }
                 defs.push_back({"d3d9.com", strdup(n.c_str()), fn});
             }
             RegisterImports(defs.data(), defs.size());

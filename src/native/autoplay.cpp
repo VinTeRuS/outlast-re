@@ -2,13 +2,11 @@
 // it). autoplay.txt in the working folder (Android: the app's files folder), one step per line, run in order from the
 // game's message pump:
 //   wait <sec>                      pause
-//   wait_player|wait_car|wait_foot|wait_menu [timeout sec]   until the player exists / sits in a vehicle / is on
-//                                   foot / the main menu's background video plays
+//   wait_movie [timeout sec]        until a Bink movie plays
 //   key <SDL key name>              tap (0.15 s);  down <key> / up <key>: hold and let go
 //   mouse <dx> <dy> [sec]           move the camera, spread over sec
 //   click|mdown|mup left|right      mouse button
 //   shot <name>                     screenshot (shot_now -> autoplay_<name>.ppm)
-//   lua <chunk>                     run Lua in the game (lua_cmd.lua, result in the log)
 //   log <text>                      a line in the log
 // "autoplay: done" in the log ends it; "autoplay: timeout ..." marks a wait that gave up and went on.
 #include <SDL2/SDL.h>
@@ -40,12 +38,12 @@ struct Autoplay {
     size_t next = 0;
     Clock::time_point until{}, started{};
     bool waiting = false, loaded = false, done = false;
-    // a step in progress: a tap to release, a mouse move to spread, a wait on the game state, a screenshot to rename
+    // a step in progress: a tap to release, a mouse move to spread, a wait for a movie, a screenshot to rename
     SDL_Scancode tap = SDL_SCANCODE_UNKNOWN;
     int click = 0;  // mouse button of a click to release
     int mouse_left_x = 0, mouse_left_y = 0;
     Clock::time_point mouse_end{}, last_tick{};
-    int want_state = 0;  // 1 player, 3 car, 5 foot (player, not in a vehicle)
+    bool want_movie = false;
     std::string shot_name;
     Clock::time_point bench_end{};  // a bench segment in progress until then
 };
@@ -97,14 +95,6 @@ Clock::time_point After(double s) {
 
 int Button(const std::string& s) { return s == "right" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT; }
 
-bool StateMet(int want) {
-    int b = GameStateBits();
-    if (want == 1) return b & 1;
-    if (want == 3) return (b & 3) == 3;
-    if (want == 16) return b & 16;
-    return (b & 1) && !(b & 2);
-}
-
 // Finishes the step in progress; true while it still runs.
 bool Busy(Clock::time_point now) {
     Autoplay& a = g_ap;
@@ -138,15 +128,15 @@ bool Busy(Clock::time_point now) {
         if (left > 0) return true;
         a.mouse_left_x = a.mouse_left_y = 0;
     }
-    if (a.want_state) {
-        if (StateMet(a.want_state)) {
-            Log("autoplay: state %d reached after %.1f s", a.want_state, Secs(a.started, now));
+    if (a.want_movie) {
+        if (GameStateBits() & 4) {
+            Log("autoplay: movie playing after %.1f s", Secs(a.started, now));
         } else if (now < a.until) {
             return true;
         } else {
-            Log("autoplay: timeout waiting for state %d (state bits %d)", a.want_state, GameStateBits());
+            Log("autoplay: timeout waiting for a movie");
         }
-        a.want_state = 0;
+        a.want_movie = false;
     }
     if (!a.shot_name.empty()) {
         if (access("shot_now.ppm", F_OK) != 0 && now < a.until) return true;
@@ -173,10 +163,10 @@ void Start(const std::string& line) {
         in >> s;
         a.waiting = true;
         a.until = After(s);
-    } else if (op == "wait_player" || op == "wait_car" || op == "wait_foot" || op == "wait_menu") {
+    } else if (op == "wait_movie") {
         double s = 600;
         in >> s;
-        a.want_state = op == "wait_player" ? 1 : op == "wait_car" ? 3 : op == "wait_menu" ? 16 : 5;
+        a.want_movie = true;
         a.until = After(s);
     } else if (op == "key" || op == "down" || op == "up") {
         std::getline(in, arg);  // SDL names may hold spaces ("Left Shift")
@@ -209,25 +199,6 @@ void Start(const std::string& line) {
         unlink("shot_now.ppm");
         if (FILE* f = fopen("shot_now", "w")) fclose(f);
         a.until = After(5);
-    } else if (op == "lua") {
-        std::string chunk = line.substr(line.find("lua") + 3);
-        if (FILE* f = fopen("lua_cmd.lua", "w")) {
-            fputs(chunk.c_str(), f);
-            fclose(f);
-        }
-    } else if (op == "teleport") {  // teleport x y z: the player to a point of the map (Lua SetPos)
-        double x = 0, y = 0, z = 0;
-        in >> x >> y >> z;
-        if (FILE* f = fopen("lua_cmd.lua", "w")) {
-            fprintf(f, "local p = game.game:GetActivePlayer() p:SetPos(Math:newVector(%f, %f, %f)) "
-                       "local q = p:GetPos() return \"teleport \" .. q.x .. \" \" .. q.y .. \" \" .. q.z", x, y, z);
-            fclose(f);
-        }
-    } else if (op == "pos") {  // the player's position into the log (to write down points for a route)
-        if (FILE* f = fopen("lua_cmd.lua", "w")) {
-            fputs("local q = game.game:GetActivePlayer():GetPos() return \"pos \" .. q.x .. \" \" .. q.y .. \" \" .. q.z", f);
-            fclose(f);
-        }
     } else if (op == "bench") {  // bench <name> <sec>: frame time statistics of the next sec seconds
         std::string name;
         double s = 10;

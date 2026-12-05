@@ -1,5 +1,5 @@
-// Imports that mafia2.exe needs on top of what the Spore-derived shims had: ANSI kernel32 leftovers of its
-// static MSVC CRT, a few user32/gdi32 calls, Winsock (real BSD sockets), DirectSound ordinals, COM.
+// Imports of OLGame.exe and its helper DLLs that kernel32.cpp / user32.cpp do not cover: ANSI kernel32 leftovers of
+// the CRT, a few user32/gdi32 calls, Winsock (real BSD sockets), COM.
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -48,12 +48,7 @@ uint32_t PutString(uint32_t buf, uint32_t cap, const char* s) {
     if (buf && cap > n) memcpy(Str(buf), s, n + 1);
     return n;
 }
-F(GetWindowsDirectoryA) { Return(c, PutString(Arg(c, 0), Arg(c, 1), "C:\\Windows"), 2); }
-F(GetSystemDirectoryA) { Return(c, PutString(Arg(c, 0), Arg(c, 1), "C:\\Windows\\System32"), 2); }
 F(IsProcessorFeaturePresent) { Return(c, 0, 1); }
-F(IsBadCodePtr) { Return(c, Arg(c, 0) ? 0 : 1, 1); }
-F(IsBadReadPtr) { Return(c, Arg(c, 0) ? 0 : 1, 2); }
-F(IsBadWritePtr) { Return(c, Arg(c, 0) ? 0 : 1, 2); }
 F(GetStringTypeA) {
     uint32_t src = Arg(c, 2), out = Arg(c, 4);
     int32_t n = int32_t(Arg(c, 3));
@@ -140,11 +135,6 @@ F(GetDiskFreeSpaceA) {
     if (Arg(c, 4)) W32(Arg(c, 4), 1u << 21);
     Return(c, 1, 5);
 }
-F(GetUserDefaultLangID) { Return(c, 0x0409, 0); }
-F(lstrcpyA) {
-    strcpy(Str(Arg(c, 0)), Str(Arg(c, 1)));
-    Return(c, Arg(c, 0), 2);
-}
 void FileTimeToTm(uint64_t ft, struct tm* tm, uint32_t* ms) {
     uint64_t secs = ft / 10000000ull;
     *ms = uint32_t((ft / 10000ull) % 1000);
@@ -224,23 +214,6 @@ F(VerSetConditionMask) {  // (ULONGLONG mask, DWORD type, BYTE cond) -> ULONGLON
     c->edx = uint32_t(mask >> 32);
     Return(c, uint32_t(mask), 4);
 }
-F(WriteProcessMemory) {
-    memcpy(Ptr<void>(Arg(c, 1)), Ptr<void>(Arg(c, 2)), Arg(c, 3));
-    if (Arg(c, 4)) W32(Arg(c, 4), Arg(c, 3));
-    Return(c, 1, 5);
-}
-F(UnmapViewOfFile) { Return(c, 1, 1); }
-F(MapViewOfFile) { Return(c, 0, 5); }
-F(CreateFileMappingW) { Return(c, 0, 6); }
-F(QueryDosDeviceW) { Return(c, 0, 3); }
-F(GetMappedFileNameW) { Return(c, 0, 4); }
-F(GetLogicalDriveStringsW) {
-    if (Arg(c, 0) >= 5 && Arg(c, 1)) {
-        const uint16_t s[] = {'C', ':', '\\', 0, 0};
-        for (int i = 0; i < 5; ++i) W16(Arg(c, 1) + 2u * uint32_t(i), s[i]);
-    }
-    Return(c, 4, 2);
-}
 F(EncodePointer) { Return(c, Arg(c, 0), 1); }
 F(DecodePointer) { Return(c, Arg(c, 0), 1); }
 F(GetStringTypeW) {  // (type, src, cch, out)
@@ -267,9 +240,6 @@ F(GetStringTypeW) {  // (type, src, cch, out)
     }
     Return(c, 1, 4);
 }
-F(FlushInstructionCache) { Return(c, 1, 3); }
-F(SetThreadContext) { Return(c, 1, 2); }
-F(GetThreadContext) { Return(c, 1, 2); }
 F(GetCurrentDirectoryW) {
     static const char kDir[] = "C:\\Game";
     uint32_t n = uint32_t(sizeof(kDir) - 1);
@@ -303,20 +273,9 @@ F(GetConsoleCP) { Return(c, 437, 0); }
 F(GetConsoleMode) { Return(c, 0, 2); }
 F(WriteConsoleW) { Return(c, 0, 5); }
 
-// ---------------------------------------------------------------- user32 / gdi32
-F(FindWindowA) { Return(c, 0, 2); }
 F(GetDlgItem) { Return(c, 0, 2); }
 F(EndDialog) { Return(c, 1, 2); }
-F(SetWindowTextA) { Return(c, 1, 2); }
-F(DialogBoxParamA) { Return(c, 0, 5); }
 F(GetFocus) { Return(c, HostWindow(), 0); }
-F(DestroyMenu) { Return(c, 1, 1); }
-F(DrawTextA) { Return(c, 0, 5); }
-F(SetRect) {
-    uint32_t r = Arg(c, 0);
-    for (int i = 0; i < 4; ++i) W32(r + 4 * uint32_t(i), Arg(c, 1 + i));
-    Return(c, 1, 5);
-}
 F(AdjustWindowRect) { Return(c, 1, 3); }  // borderless: the client area is the window
 F(GetWindowPlacement) {
     uint32_t p = Arg(c, 1);
@@ -325,77 +284,13 @@ F(GetWindowPlacement) {
     W32(p + 8, 1);  // SW_SHOWNORMAL
     Return(c, 1, 2);
 }
-F(MapVirtualKeyA) { Return(c, MapVirtualKeyHost(Arg(c, 0), Arg(c, 1)), 2); }
-
-// US layout: virtual key + shift state -> character (0: none).
-int VkToChar(uint32_t vk, bool shift, bool caps) {
-    if (vk >= 'A' && vk <= 'Z') return (shift != caps) ? int(vk) : int(vk) + 32;
-    if (vk >= '0' && vk <= '9') return shift ? ")!@#$%^&*("[vk - '0'] : int(vk);
-    if (vk >= 0x60 && vk <= 0x69) return int('0' + (vk - 0x60));
-    switch (vk) {
-        case 0x20: return ' ';
-        case 0xba: return shift ? ':' : ';';
-        case 0xbb: return shift ? '+' : '=';
-        case 0xbc: return shift ? '<' : ',';
-        case 0xbd: return shift ? '_' : '-';
-        case 0xbe: return shift ? '>' : '.';
-        case 0xbf: return shift ? '?' : '/';
-        case 0xc0: return shift ? '~' : '`';
-        case 0xdb: return shift ? '{' : '[';
-        case 0xdc: return shift ? '|' : '\\';
-        case 0xdd: return shift ? '}' : ']';
-        case 0xde: return shift ? '"' : '\'';
-        case 0x6a: return '*';
-        case 0x6b: return '+';
-        case 0x6d: return '-';
-        case 0x6e: return '.';
-        case 0x6f: return '/';
-        default: return 0;
-    }
-}
-int KeyChar(Ctx* c) {
-    uint32_t state = Arg(c, 2);
-    bool shift = state && (Str(state)[0x10] & 0x80);
-    bool caps = state && (Str(state)[0x14] & 1);
-    return VkToChar(Arg(c, 0), shift, caps);
-}
-F(ToAscii) {
-    int ch = KeyChar(c);
-    if (ch) W16(Arg(c, 3), uint16_t(ch));
-    Return(c, ch ? 1 : 0, 5);
-}
-F(ToUnicode) {
-    int ch = KeyChar(c);
-    if (ch && Arg(c, 4) >= 1) W16(Arg(c, 3), uint16_t(ch));
-    Return(c, ch ? 1 : 0, 6);
-}
 
 F(CreateCompatibleDC) { Return(c, 0x5001, 1); }
-F(SetMapMode) { Return(c, 1, 2); }
-F(GetObjectA) { Return(c, 0, 3); }
-F(TextOutA) { Return(c, 1, 5); }
-F(LineTo) { Return(c, 1, 3); }
 F(SetTextColor) { Return(c, 0, 2); }
 F(SetBkColor) { Return(c, 0, 2); }
 F(SetBkMode) { Return(c, 1, 2); }
-F(CreateDIBSection) {
-    uint32_t bmi = Arg(c, 1), pbits = Arg(c, 3);
-    int32_t w = int32_t(R32(bmi + 4)), h = int32_t(R32(bmi + 8));
-    uint32_t bpp = R16(bmi + 14);
-    if (h < 0) h = -h;
-    uint32_t size = ((uint32_t(w) * bpp + 31) / 32 * 4) * uint32_t(h);
-    uint32_t bits = size ? HeapAlloc(size) : 0;
-    if (bits) memset(Str(bits), 0, size);
-    if (pbits) W32(pbits, bits);
-    Return(c, bits ? 0x5005 : 0, 6);
-}
-F(CreateFontIndirectA) { Return(c, 0x5002, 1); }
-F(GdiFlush) { Return(c, 1, 0); }
-F(GetDeviceGammaRamp) { Return(c, 0, 2); }
-F(SetICMMode) { Return(c, 1, 2); }
 F(SelectObject) { Return(c, 0x5003, 2); }
 F(GetStockObject) { Return(c, 0x5004, 1); }
-F(MoveToEx) { Return(c, 1, 4); }
 
 // ---------------------------------------------------------------- ole32 / winmm
 F(CoInitialize) { Return(c, 0, 1); }
@@ -407,20 +302,6 @@ F(timeGetTime) {
     double ms = double(ts.tv_sec - t0.tv_sec) * 1000.0 + double(ts.tv_nsec - t0.tv_nsec) / 1e6;
     static const double scale = SettingInt("time_scale", 1) > 1 ? double(SettingInt("time_scale", 1)) : 1.0;
     Return(c, uint32_t(ms * scale), 0);
-}
-
-// ---------------------------------------------------------------- DirectSound ordinals
-// DirectSoundEnumerateA: one default device (NULL GUID).
-F(DirectSoundEnumerateA) {
-    uint32_t cb = Arg(c, 0), ctx = Arg(c, 1);
-    static uint32_t desc = GuestStrdup("Primary Sound Driver"), mod = GuestStrdup("");
-    if (cb) GuestCall(cb, {0, desc, mod, ctx});
-    Return(c, 0, 2);
-}
-F(DirectSoundCaptureEnumerateA) { Return(c, 0, 2); }
-F(DirectSoundCaptureCreate8) {
-    if (Arg(c, 1)) W32(Arg(c, 1), 0);
-    Return(c, 0x88780078u, 3);  // DSERR_NODRIVER
 }
 
 // ---------------------------------------------------------------- Winsock on BSD sockets
@@ -578,7 +459,6 @@ F(getsockname) {
     if (r == 0) W32(Arg(c, 2), len);
     SockResult(c, r, 3);
 }
-F(shutdown) { SockResult(c, ::shutdown(int(Arg(c, 0)), int(Arg(c, 1))), 2); }
 // fd_set of Winsock: u_int count; SOCKET array[64].
 F(select) {
     struct Set {
@@ -661,14 +541,6 @@ F(inet_addr) {
     in_addr_t a = ::inet_addr(Str(Arg(c, 0)));
     Return(c, a, 1);
 }
-F(inet_ntoa) {
-    static thread_local uint32_t buf = 0;
-    if (!buf) buf = HeapAlloc(32);
-    in_addr a;
-    a.s_addr = Arg(c, 0);
-    strcpy(Str(buf), ::inet_ntoa(a));
-    Return(c, buf, 1);
-}
 F(htons) { Return(c, uint32_t(__builtin_bswap16(uint16_t(Arg(c, 0)))), 1); }
 F(ntohs) { Return(c, uint32_t(__builtin_bswap16(uint16_t(Arg(c, 0)))), 1); }
 F(htonl) { Return(c, __builtin_bswap32(Arg(c, 0)), 1); }
@@ -680,63 +552,53 @@ F(ntohl) { Return(c, __builtin_bswap32(Arg(c, 0)), 1); }
 #define U(n) {"user32.dll", #n, f_##n}
 #define G(n) {"gdi32.dll", #n, f_##n}
 #define W(n) {"ws2_32.dll", #n, f_##n}, {"wsock32.dll", #n, f_##n}
-const ImportDef kBf2[] = {
-    K(CompareStringA), K(GetWindowsDirectoryA), K(GetSystemDirectoryA), K(IsProcessorFeaturePresent), K(IsBadCodePtr),
-    K(IsBadReadPtr), K(IsBadWritePtr), K(GetStringTypeA), K(GetEnvironmentStrings), K(FreeEnvironmentStringsA),
+const ImportDef kCompat[] = {
+    K(CompareStringA),   K(IsProcessorFeaturePresent),
+      K(GetStringTypeA), K(GetEnvironmentStrings), K(FreeEnvironmentStringsA),
     K(HeapCreate), K(HeapDestroy), K(HeapSize), K(HeapReAlloc), K(SetStdHandle), K(SetHandleCount), K(LCMapStringA),
     K(VirtualProtect), K(PeekNamedPipe), K(GetOEMCP), K(GetCPInfo), K(ExitProcess), K(GetDiskFreeSpaceA),
-    K(GetUserDefaultLangID), K(lstrcpyA), K(FileTimeToSystemTime), K(FileTimeToLocalFileTime), K(GetDateFormatA),
-    K(GetTimeFormatA), K(VerifyVersionInfoW), K(VerSetConditionMask), K(WriteProcessMemory), K(UnmapViewOfFile),
-    K(MapViewOfFile), K(CreateFileMappingW), K(QueryDosDeviceW), K(GetLogicalDriveStringsW), K(EncodePointer),
-    K(DecodePointer), K(GetStringTypeW), K(FlushInstructionCache), K(SetThreadContext), K(GetThreadContext),
+      K(FileTimeToSystemTime), K(FileTimeToLocalFileTime), K(GetDateFormatA),
+    K(GetTimeFormatA), K(VerifyVersionInfoW), K(VerSetConditionMask),
+        K(EncodePointer),
+    K(DecodePointer), K(GetStringTypeW),
     K(GetCurrentDirectoryW), K(IsValidCodePage), K(GetStartupInfoW), K(GetEnvironmentStringsW),
     K(FreeEnvironmentStringsW), K(GetUserDefaultLCID), K(EnumSystemLocalesA), K(IsValidLocale), K(GetDriveTypeW),
     K(FlsAlloc), K(FlsFree), K(FlsGetValue), K(FlsSetValue), K(GetConsoleCP), K(GetConsoleMode), K(WriteConsoleW),
-    {"psapi.dll", "GetMappedFileNameW", f_GetMappedFileNameW},
-    U(FindWindowA), U(GetDlgItem), U(EndDialog), U(SetWindowTextA), U(DialogBoxParamA), U(GetFocus), U(DestroyMenu),
-    U(DrawTextA), U(SetRect), U(AdjustWindowRect), U(GetWindowPlacement), U(MapVirtualKeyA), U(ToAscii), U(ToUnicode),
-    G(CreateCompatibleDC), G(SetMapMode), G(GetObjectA), G(TextOutA), G(LineTo), G(SetTextColor), G(SetBkColor),
-    G(SetBkMode), G(CreateDIBSection), G(CreateFontIndirectA), G(GdiFlush), G(GetDeviceGammaRamp), G(SetICMMode),
-    G(SelectObject), G(GetStockObject), G(MoveToEx),
+     U(GetDlgItem), U(EndDialog),   U(GetFocus),
+      U(AdjustWindowRect), U(GetWindowPlacement),
+    G(CreateCompatibleDC),     G(SetTextColor), G(SetBkColor),
+    G(SetBkMode),
+    G(SelectObject), G(GetStockObject),
     {"ole32.dll", "CoInitialize", f_CoInitialize}, {"ole32.dll", "CoUninitialize", f_CoUninitialize},
     {"winmm.dll", "timeGetTime", f_timeGetTime},
-    {"dsound.dll", "#2", f_DirectSoundEnumerateA}, {"dsound.dll", "#7", f_DirectSoundCaptureEnumerateA},
-    {"dsound.dll", "#12", f_DirectSoundCaptureCreate8},
     W(WSAStartup), W(WSACleanup), W(WSAGetLastError), W(socket), W(closesocket), W(bind), W(connect), W(listen),
     W(accept), W(send), W(recv), W(sendto), W(recvfrom), W(ioctlsocket), W(setsockopt), W(getsockopt),
-    W(getsockname), W(shutdown), W(select), W(__WSAFDIsSet), W(gethostname), W(gethostbyname), W(inet_addr),
-    W(inet_ntoa), W(htons), W(ntohs), W(htonl), W(ntohl),
+    W(getsockname),  W(select), W(__WSAFDIsSet), W(gethostname), W(gethostbyname), W(inet_addr),
+     W(htons), W(ntohs), W(htonl), W(ntohl),
     // ws2_32 imports by ordinal
+    // ws2_32 imports by ordinal (ApexFramework)
     {"ws2_32.dll", "#1", f_accept},
     {"ws2_32.dll", "#2", f_bind},
     {"ws2_32.dll", "#3", f_closesocket},
     {"ws2_32.dll", "#4", f_connect},
-    {"ws2_32.dll", "#6", f_getsockname},
     {"ws2_32.dll", "#7", f_getsockopt},
     {"ws2_32.dll", "#8", f_htonl},
     {"ws2_32.dll", "#9", f_htons},
     {"ws2_32.dll", "#10", f_ioctlsocket},
     {"ws2_32.dll", "#11", f_inet_addr},
-    {"ws2_32.dll", "#12", f_inet_ntoa},
     {"ws2_32.dll", "#13", f_listen},
-    {"ws2_32.dll", "#14", f_ntohl},
-    {"ws2_32.dll", "#15", f_ntohs},
     {"ws2_32.dll", "#16", f_recv},
-    {"ws2_32.dll", "#17", f_recvfrom},
     {"ws2_32.dll", "#18", f_select},
     {"ws2_32.dll", "#19", f_send},
-    {"ws2_32.dll", "#20", f_sendto},
     {"ws2_32.dll", "#21", f_setsockopt},
-    {"ws2_32.dll", "#22", f_shutdown},
     {"ws2_32.dll", "#23", f_socket},
     {"ws2_32.dll", "#52", f_gethostbyname},
-    {"ws2_32.dll", "#57", f_gethostname},
     {"ws2_32.dll", "#111", f_WSAGetLastError},
     {"ws2_32.dll", "#115", f_WSAStartup},
     {"ws2_32.dll", "#116", f_WSACleanup},
     {"ws2_32.dll", "#151", f___WSAFDIsSet},
 };
-ImportRegistrar g_bf2(kBf2);
+ImportRegistrar g_compat(kCompat);
 
 }  // namespace
 }  // namespace native

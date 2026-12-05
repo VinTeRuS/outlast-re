@@ -1,4 +1,4 @@
-// KERNEL32 for the native host: the subset mafia2.exe imports.
+// KERNEL32 for the native host: the subset OLGame.exe and its helper DLLs import.
 #include <dirent.h>
 #include <fcntl.h>
 #include <fnmatch.h>
@@ -179,34 +179,6 @@ std::string HostPath(const char* win_path) {
             host = user;
             rest = rest.substr(sizeof(kUser) - 1);
         }
-        // Language packs: the game's archives of pc\sds_ru are read from another folder when it is there.
-        //   game_lang = 1 (default): pc\sds_en (English text and speech, from an English install);
-        //   else game_voice = 1: pc\sds_ru_en (fan pack: English speech, Russian text).
-        // The original stays untouched; the game only ever sees sds_ru (FindFirstFileA hides the other sds_* folders).
-        static const char kRu[] = "\\pc\\sds_ru";
-        static const std::string lang_dir = [] {
-            auto has = [](const char* d) {
-                struct stat st{};
-                return stat((std::string(g_game_dir) + "/pc/" + d).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-            };
-            std::string d;
-            if (SettingInt("game_lang", 1) == 1) {  // English by default; Russian when pc/sds_en is missing
-                if (has("sds_en")) d = "sds_en";
-                else Log("game_lang: English asked for, but pc/sds_en is missing");
-            }
-            if (d.empty() && SettingInt("game_voice", 0) == 1) {
-                if (has("sds_ru_en")) d = "sds_ru_en";
-                else Log("game_voice: English speech asked for, but pc/sds_ru_en is missing");
-            }
-            if (!d.empty()) Log("language: pc/sds_ru read from pc/%s", d.c_str());
-            return d;
-        }();
-        if (!lang_dir.empty() && strncasecmp(rest.c_str(), kRu, sizeof(kRu) - 1) == 0 &&
-            (rest.size() == sizeof(kRu) - 1 || rest[sizeof(kRu) - 1] == '\\')) {
-            rest = "\\pc\\" + lang_dir + rest.substr(sizeof(kRu) - 1);
-            static std::atomic<bool> logged{false};
-            if (!logged.exchange(true)) Log("language: first file %s", rest.c_str());
-        }
     } else {
         host = HostRootFor(full[0]);
         rest = full.substr(2);
@@ -352,7 +324,7 @@ struct Find : KObject {
     size_t next = 0;
 };
 
-constexpr uint32_t ERROR_NOT_SUPPORTED = 50, ERROR_ENVVAR_NOT_FOUND = 203, ERROR_RESOURCE_TYPE_NOT_FOUND = 1813;
+constexpr uint32_t ERROR_ENVVAR_NOT_FOUND = 203;
 constexpr uint32_t ERROR_FILE_NOT_FOUND = 2, ERROR_PATH_NOT_FOUND = 3, ERROR_ACCESS_DENIED = 5,
                    ERROR_INVALID_HANDLE = 6, ERROR_NO_MORE_FILES = 18, ERROR_ALREADY_EXISTS = 183,
                    ERROR_FILE_EXISTS = 80;
@@ -611,18 +583,6 @@ K(HeapFree) {
     native::HeapFree(Arg(c, 2));
     Return(c, 1, 3);
 }
-K(GlobalMemoryStatus) {
-    uint32_t m = Arg(c, 0);
-    W32(m + 0, 32);
-    W32(m + 4, 30);
-    W32(m + 8, 0x7fffffffu);   // total physical
-    W32(m + 12, 0x60000000u);  // available physical
-    W32(m + 16, 0x7fffffffu);
-    W32(m + 20, 0x60000000u);
-    W32(m + 24, 0x7ffe0000u);  // total virtual
-    W32(m + 28, 0x60000000u);
-    Return(c, 0, 1);
-}
 
 K(GetModuleHandleA) {
     uint32_t name = Arg(c, 0);
@@ -736,23 +696,10 @@ K(GetModuleFileNameA) {
     Return(c, n, 3);
 }
 
-K(GetVersionExA) {
-    uint32_t v = Arg(c, 0);
-    W32(v + 4, 6);      // Windows 7
-    W32(v + 8, 1);
-    W32(v + 12, 7601);
-    W32(v + 16, 2);     // VER_PLATFORM_WIN32_NT
-    strcpy(Str(v + 20), "Service Pack 1");
-    Return(c, 1, 1);
-}
 K(IsDebuggerPresent) { Return(c, 0); }
 K(SetErrorMode) { Return(c, 0, 1); }
 K(SetUnhandledExceptionFilter) { Return(c, 0, 1); }
 K(UnhandledExceptionFilter) { Return(c, 0, 1); }
-K(OutputDebugStringA) {
-    Log("debug: %s", Str(Arg(c, 0)));
-    Return(c, 0, 1);
-}
 // ---- SEH dispatch (docs/exceptions.md): the registration chain at TEB+0, handlers run as cdecl guest calls ----
 // Scratch for the exception record and context lives on the guest stack below the raiser; c->esp is lowered while
 // handlers run so their frames go further down. A handler that catches never returns: _JumpToContinuation
@@ -792,7 +739,6 @@ uint32_t CallHandler(Ctx* c, uint32_t node, uint32_t frame, std::initializer_lis
 }
 const ImportDef kNested[] = {{"ntdll.dll", "__port_nested_handler", NestedHandler}};
 ImportRegistrar g_nested(kNested);
-
 // Returns true when a handler resumed execution (ExceptionContinueExecution): the caller's return was set up.
 bool DispatchSeh(Ctx* c, uint32_t code) {
     const uint32_t saved_esp = c->esp, flags = Arg(c, 1), nargs = std::min(Arg(c, 2), 15u), args = Arg(c, 3);
@@ -829,7 +775,6 @@ bool DispatchSeh(Ctx* c, uint32_t code) {
     return resumed;
 }
 }  // namespace
-
 K(RtlUnwind) {
     const uint32_t target = Arg(c, 0), saved_esp = c->esp;
     uint32_t rec = Arg(c, 2);
@@ -912,7 +857,6 @@ K(FormatMessageA) {
     }
     Return(c, uint32_t(strlen(msg)), 7);
 }
-
 // ---- threads ----
 thread_local Thread* tl_thread = nullptr;  // the Thread object of the CreateThread'd host thread
 K(CreateThread) {
@@ -993,7 +937,6 @@ static void AvoidLittleCores(int tid) {
     (void)tid;
 #endif
 }
-
 K(SetThreadPriority) {
     uint32_t h = Arg(c, 0);
     int prio = int32_t(Arg(c, 1));
@@ -1048,25 +991,6 @@ K(Sleep) {
     else std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     Return(c, 0, 1);
 }
-
-// ---- fibers ----
-K(ConvertThreadToFiber) { Return(c, FiberConvertThread(Arg(c, 0)), 1); }
-K(CreateFiber) { Return(c, FiberCreate(Arg(c, 0), Arg(c, 1), Arg(c, 2)), 3); }
-K(SwitchToFiber) {
-    uint32_t target = Arg(c, 0);
-    // Pop the call frame first: the resumed fiber continues from its own frame, and this one resumes here later.
-    Return(c, 0, 1);
-    FiberSwitch(target);
-}
-K(DeleteFiber) {
-    FiberDelete(Arg(c, 0));
-    Return(c, 0, 1);
-}
-K(ConvertFiberToThread) {
-    FiberConvertToThread();
-    Return(c, 1);
-}
-
 // ---- TLS ----
 K(TlsAlloc) {
     std::lock_guard<std::mutex> lock(g_tls_mutex);
@@ -1092,7 +1016,6 @@ K(TlsSetValue) {
     W32(TebTlsSlot(int(Arg(c, 0))), Arg(c, 1));
     Return(c, 1, 2);
 }
-
 // ---- synchronization ----
 K(InitializeCriticalSection) {
     CriticalSection(Arg(c, 0));
@@ -1108,7 +1031,6 @@ K(LeaveCriticalSection) {
     Return(c, 0, 1);
 }
 K(TryEnterCriticalSection) { Return(c, CriticalSection(Arg(c, 0))->try_lock() ? 1 : 0, 1); }
-
 K(CreateEventA) { Return(c, NewHandle(new Event(Arg(c, 1) != 0, Arg(c, 2) != 0)), 4); }
 K(SetEvent) {
     auto* e = static_cast<Event*>(HandleObject(Arg(c, 0)));
@@ -1310,15 +1232,6 @@ K(CreateFileA) {
         mkdir(dir.c_str(), 0755);
     }
     int fd = open(host.c_str(), flags | O_CLOEXEC, 0644);
-    // Game archives: ask the kernel to read them into the page cache in the background right away. The engine streams
-    // the city from .sds files with synchronous reads, and on Android's shared storage (FUSE) a cold read stalls a frame
-    // for 0.2-1 s (issues #26, #28). Archives above 64 MiB are left alone (memory on 6 GB phones). sds_readahead = 0: off.
-    static const bool readahead = SettingInt("sds_readahead", 1) != 0;
-    if (readahead && fd >= 0 && flags == O_RDONLY && host.size() > 4 &&
-        strcasecmp(host.c_str() + host.size() - 4, ".sds") == 0) {
-        struct stat st{};
-        if (fstat(fd, &st) == 0 && st.st_size <= (64 << 20)) posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
-    }
     static const bool trace = getenv("OUTLASTRE_TRACE_FILES") != nullptr || SettingInt("trace_files", 0) != 0;
     if (trace) {
         Log("CreateFileA(%s, %x, disp %u) -> %s", name, access, disposition, fd < 0 ? strerror(errno) : "ok");
@@ -1326,7 +1239,7 @@ K(CreateFileA) {
         std::string frames;
         for (uint32_t i = 0, found = 0; i < 400 && found < 10; ++i) {
             uint32_t v = R32(c->esp + 4 * i);
-            if (v >= 0x401000 && v < 0x78c000 && (R8(v - 5) == 0xe8 || R8(v - 6) == 0xff)) {
+            if (v >= 0x401000 && v < kEngineBase + kEngineReserve && (R8(v - 5) == 0xe8 || R8(v - 6) == 0xff)) {
                 char b[16];
                 snprintf(b, sizeof b, " %08x", v);
                 frames += b;
@@ -1527,10 +1440,6 @@ K(GetFileTime) {
         if (Arg(c, i)) W64(Arg(c, i), t);
     Return(c, 1, 4);
 }
-K(CompareFileTime) {
-    uint64_t a = R64(Arg(c, 0)), b = R64(Arg(c, 1));
-    Return(c, a < b ? 0xffffffffu : a > b ? 1 : 0, 2);
-}
 K(DeleteFileA) {
     int r = unlink(HostPath(Str(Arg(c, 0))).c_str());
     if (r) SetLastError(ErrnoToWin(errno));
@@ -1590,13 +1499,6 @@ K(FindFirstFileA) {
         while (dirent* e = readdir(d)) f->names.push_back(e->d_name);
         closedir(d);
     }
-    // The language packs next to pc/sds_ru (sds_ru_en, sds_en: see HostPath) are not separate languages for the game:
-    // with sds_ru there, the other sds_* folders of pc are hidden.
-    if (f->dir == std::string(g_game_dir) + "/pc" &&
-        std::any_of(f->names.begin(), f->names.end(), [](const std::string& n) { return strcasecmp(n.c_str(), "sds_ru") == 0; }))
-        f->names.erase(std::remove_if(f->names.begin(), f->names.end(), [](const std::string& n) {
-            return strncasecmp(n.c_str(), "sds_", 4) == 0 && strcasecmp(n.c_str(), "sds_ru") != 0;
-        }), f->names.end());
     if (!FindNextMatch(f, Arg(c, 1))) {
         if (trace_find) Log("  not found: dir %s (%zu entries) pattern %s errno %d", f->dir.c_str(), f->names.size(), f->pattern.c_str(), errno);
         delete f;
@@ -1646,31 +1548,6 @@ K(SetCurrentDirectoryA) {
 }
 K(GetDriveTypeA) { Return(c, 3, 1); }  // DRIVE_FIXED
 K(GetLogicalDrives) { Return(c, 1u << 2); }
-K(GetVolumeInformationA) {
-    if (Arg(c, 1)) strncpy(Str(Arg(c, 1)), "PROTO", Arg(c, 2));
-    if (Arg(c, 3)) W32(Arg(c, 3), 0x12345678u);
-    if (Arg(c, 4)) W32(Arg(c, 4), 255);
-    if (Arg(c, 5)) W32(Arg(c, 5), 0x3);
-    if (Arg(c, 6)) strncpy(Str(Arg(c, 6)), "NTFS", Arg(c, 7));
-    Return(c, 1, 8);
-}
-K(GetDiskFreeSpaceExA) {
-    struct statvfs s;
-    uint64_t free_bytes = statvfs(g_game_dir, &s) == 0 ? uint64_t(s.f_bavail) * s.f_frsize : (1ull << 34);
-    for (int i = 1; i <= 3; ++i)
-        if (Arg(c, i)) W64(Arg(c, i), free_bytes);
-    Return(c, 1, 4);
-}
-K(DeviceIoControl) {
-    SetLastError(1);  // ERROR_INVALID_FUNCTION
-    Return(c, 0, 8);
-}
-K(OpenFile) {
-    // OFSTRUCT-based open; the engine only probes for existence (OF_EXIST).
-    struct stat st;
-    bool exists = stat(HostPath(Str(Arg(c, 0))).c_str(), &st) == 0;
-    Return(c, exists ? 1 : 0xffffffffu, 3);
-}
 
 // ---- locale / strings ----
 K(MultiByteToWideChar) {
@@ -1692,8 +1569,6 @@ K(lstrlenW) {
     Return(c, n, 1);
 }
 K(GetACP) { Return(c, 1252); }
-K(GetThreadLocale) { Return(c, 1033); }
-K(GetSystemDefaultLangID) { Return(c, 1033); }
 K(GetLocaleInfoA) {
     uint32_t type = Arg(c, 1), buf = Arg(c, 2), size = Arg(c, 3);
     const char* v = "";
@@ -1711,39 +1586,19 @@ K(GetLocaleInfoA) {
     Return(c, n, 4);
 }
 
-
 // FindFirstFileExA(name, info level, data, search op, filter, flags) = FindFirstFileA(name, data) with 4 more args.
 K(FindFirstFileExA) {
     W32(c->esp + 8, Arg(c, 2));
     k_FindFirstFileA(c);
     c->esp += 16;
 }
-// GetFinalPathNameByHandleW(file, buf, cch, flags): "\\?\C:\Game\..." of a file the guest opened.
-K(GetFinalPathNameByHandleW) {
-    File* f = FileOf(Arg(c, 0));
-    if (!f) {
-        SetLastError(ERROR_INVALID_HANDLE);
-        Return(c, 0, 4);
-        return;
-    }
-    std::string p = (Arg(c, 3) & 0xf) == 0 ? "\\\\?\\" + f->win_path : f->win_path;  // VOLUME_NAME_DOS = 0
-    uint32_t n = uint32_t(p.size());
-    if (Arg(c, 2) <= n) {
-        Return(c, n + 1, 4);
-        return;
-    }
-    for (uint32_t i = 0; i <= n; ++i) W16(Arg(c, 1) + 2 * i, uint16_t(uint8_t(p[i])));
-    Return(c, n, 4);
-}
 
-const ImportDef kKernel32Bf2[] = {{"kernel32.dll", "GetFileInformationByHandle", k_GetFileInformationByHandle},
+const ImportDef kKernel32More[] = {{"kernel32.dll", "GetFileInformationByHandle", k_GetFileInformationByHandle},
                                   {"kernel32.dll", "FindFirstFileExA", k_FindFirstFileExA},
-                                  {"kernel32.dll", "GetFinalPathNameByHandleW", k_GetFinalPathNameByHandleW}};
-ImportRegistrar g_kernel32_bf2(kKernel32Bf2);
-
+                                  };
+ImportRegistrar g_kernel32_more(kKernel32More);
 #define E(name) {"kernel32.dll", #name, k_##name}
-
-// ---- mafia2.exe: the wide (UTF-16) variants and the rest of what its CRT and engine import ----
+// ---- the wide (UTF-16) variants and the rest of what the CRT and the engine import ----
 // Wide strings are converted to UTF-8 (the host's file names) and handed to the ANSI implementations above, which
 // treat them as opaque bytes; results go back as UTF-16.
 std::string Wide(uint32_t a, int32_t n = -1) {
@@ -1805,7 +1660,6 @@ uint32_t PutWide(uint32_t buf, uint32_t cap, const std::string& s, bool* fits = 
     W16(buf + 2 * uint32_t(w.size()), 0);
     return uint32_t(w.size());
 }
-
 // Calls an ANSI handler with the wide string arguments at `which` replaced by UTF-8 copies; `extra` dwords of the
 // wide variant's arguments that the ANSI one does not have are popped afterwards.
 void CallAnsi(Ctx* c, void (*ansi)(Ctx*), std::initializer_list<int> which, int extra = 0) {
@@ -1828,7 +1682,6 @@ void CallAnsi(Ctx* c, void (*ansi)(Ctx*), std::initializer_list<int> which, int 
     }
     c->esp += 4 * uint32_t(extra);
 }
-
 K(GetStartupInfoA) {
     uint32_t si = Arg(c, 0);
     memset(Ptr<void>(si), 0, 68);
@@ -1858,8 +1711,6 @@ K(GetFileType) {
     uint32_t h = Arg(c, 0);
     Return(c, (h >= 0xf0a && h <= 0xf0c) ? 2u : 1u, 1);  // FILE_TYPE_CHAR for the std handles, DISK otherwise
 }
-K(FlushConsoleInputBuffer) { Return(c, 1, 1); }
-K(GetVersion) { Return(c, 7601u << 16 | 1u << 8 | 6u); }  // Windows 7 SP1
 K(GetVersionExW) {
     uint32_t v = Arg(c, 0), size = R32(v);
     memset(Ptr<uint8_t>(v) + 4, 0, size > 4 ? size - 4 : 0);
@@ -1892,11 +1743,6 @@ K(LocalFree) {
 K(GlobalAlloc) { Return(c, ZeroedAlloc(Arg(c, 1), Arg(c, 0) & 0x40u), 2); }  // GMEM_ZEROINIT; never moveable
 K(GlobalLock) { Return(c, Arg(c, 0), 1); }
 K(GlobalUnlock) { Return(c, 1, 1); }
-K(GlobalFree) {
-    if (Arg(c, 0)) HeapFree(Arg(c, 0));
-    Return(c, 0, 1);
-}
-K(GlobalSize) { Return(c, Arg(c, 0) ? HeapSize(Arg(c, 0)) : 0, 1); }
 K(GlobalMemoryStatusEx) {
     uint32_t m = Arg(c, 0);
     uint64_t phys = uint64_t(sysconf(_SC_PHYS_PAGES)) * uint64_t(sysconf(_SC_PAGESIZE));
@@ -1927,40 +1773,9 @@ K(GetSystemInfo) {
     W16(si + 32, 6);
     Return(c, 0, 1);
 }
-K(SetPriorityClass) { Return(c, 1, 2); }
-K(GetPriorityClass) { Return(c, 0x20, 1); }  // NORMAL_PRIORITY_CLASS
 K(GetThreadPriority) { Return(c, 0, 1); }
-K(SetProcessAffinityMask) { Return(c, 1, 2); }
 K(SetThreadIdealProcessor) { Return(c, 0, 2); }
-K(SetThreadExecutionState) { Return(c, 0x80000000u, 1); }
-void PutComputerName(uint32_t buf, uint32_t size_ptr) {
-    const char* name = "SPORE";
-    uint32_t cap = R32(size_ptr);
-    if (cap > strlen(name)) strcpy(Str(buf), name);
-    W32(size_ptr, uint32_t(strlen(name)));
-}
-K(GetComputerNameA) {
-    PutComputerName(Arg(c, 0), Arg(c, 1));
-    Return(c, 1, 2);
-}
-K(GetComputerNameExA) {
-    PutComputerName(Arg(c, 1), Arg(c, 2));
-    Return(c, 1, 3);
-}
 K(OpenProcess) { Return(c, kCurrentProcess, 3); }  // the game only ever opens itself
-K(GetProcessTimes) {
-    uint64_t now = NowFileTime();
-    struct timespec ts;
-    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
-    uint64_t user = uint64_t(ts.tv_sec) * 10000000u + uint64_t(ts.tv_nsec) / 100u;
-    uint64_t vals[4] = {now, 0, 0, user};
-    for (int i = 0; i < 4; ++i) {
-        if (!Arg(c, 1 + i)) continue;
-        W32(Arg(c, 1 + i), uint32_t(vals[i]));
-        W32(Arg(c, 1 + i) + 4, uint32_t(vals[i] >> 32));
-    }
-    Return(c, 1, 5);
-}
 K(DuplicateHandle) {
     // Pseudo handles (GetCurrentThread/Process) stay what they are; real ones are shared, not copied.
     uint32_t src = Arg(c, 1), dst = Arg(c, 3);
@@ -1983,19 +1798,6 @@ K(SleepEx) {
         return 0x102u;
     });
     Return(c, r == kWaitIoCompletion ? r : 0, 2);
-}
-K(QueueUserAPC) {
-    uint32_t fn = Arg(c, 0), h = Arg(c, 1), data = Arg(c, 2);
-    uint32_t tid = 0;
-    if (h == kCurrentThread) tid = CurrentTid();
-    else if (KObject* o = HandleObject(h); o && o->type == KType::Thread) tid = static_cast<Thread*>(o)->id;
-    if (!tid) {
-        Return(c, 0, 3);
-        return;
-    }
-    std::lock_guard<std::mutex> lock(g_kernel_mutex);
-    g_apcs[tid].push_back({fn, data});
-    Return(c, 1, 3);
 }
 K(WaitForMultipleObjectsEx) {
     uint32_t n = Arg(c, 0), handles = Arg(c, 1), ms = Arg(c, 3);
@@ -2105,7 +1907,6 @@ K(SystemTimeToFileTime) {
     W32(Arg(c, 1) + 4, uint32_t(ft >> 32));
     Return(c, 1, 2);
 }
-K(GetSystemDefaultLCID) { Return(c, 1033); }
 K(GetLocaleInfoW) {
     uint32_t buf = Arg(c, 2), size = Arg(c, 3);
     uint32_t tmp = HeapAlloc(256);
@@ -2199,10 +2000,6 @@ K(DeleteFileW) { CallAnsi(c, k_DeleteFileA, {0}); }
 K(CreateDirectoryW) { CallAnsi(c, k_CreateDirectoryA, {0}); }
 K(RemoveDirectoryW) { CallAnsi(c, k_RemoveDirectoryA, {0}); }
 K(CopyFileW) { CallAnsi(c, k_CopyFileA, {0, 1}); }
-K(MoveFileExW) {
-    // MOVEFILE_REPLACE_EXISTING: rename() replaces anyway.
-    CallAnsi(c, k_MoveFileA, {0, 1}, 1);
-}
 K(LoadLibraryW) { CallAnsi(c, k_LoadLibraryA, {0}); }
 K(GetModuleHandleW) { CallAnsi(c, k_GetModuleHandleA, {0}); }
 K(GetModuleFileNameW) {
@@ -2247,55 +2044,9 @@ K(GetFullPathNameW) {
     }
     Return(c, n, 4);
 }
-K(GetLongPathNameW) {
-    std::string p = Wide(Arg(c, 0));
-    bool fits;
-    uint32_t n = PutWide(Arg(c, 1), Arg(c, 2), p, &fits);
-    Return(c, n, 3);
-}
-K(GetVolumePathNameW) {
-    bool fits;
-    PutWide(Arg(c, 1), Arg(c, 2), "C:\\", &fits);
-    Return(c, fits ? 1 : 0, 3);
-}
-K(GetSystemDirectoryW) { Return(c, PutWide(Arg(c, 0), Arg(c, 1), "C:\\Windows\\System32"), 2); }
-K(GetWindowsDirectoryW) { Return(c, PutWide(Arg(c, 0), Arg(c, 1), "C:\\Windows"), 2); }
 K(GetTempPathW) {
     mkdir(HostPath("C:\\Temp").c_str(), 0755);
     Return(c, PutWide(Arg(c, 1), Arg(c, 0), "C:\\Temp\\"), 2);
-}
-K(GetVolumeInformationW) {
-    uint32_t name = Arg(c, 1), name_size = Arg(c, 2), fs = Arg(c, 6), fs_size = Arg(c, 7);
-    uint32_t tname = name ? HeapAlloc(256) : 0, tfs = fs ? HeapAlloc(256) : 0;
-    W32(c->esp + 8, tname);
-    W32(c->esp + 12, tname ? 256 : 0);
-    W32(c->esp + 28, tfs);
-    W32(c->esp + 32, tfs ? 256 : 0);
-    uint32_t esp = c->esp;
-    CallAnsi(c, k_GetVolumeInformationA, {0});
-    W32(esp + 8, name);
-    W32(esp + 12, name_size);
-    W32(esp + 28, fs);
-    W32(esp + 32, fs_size);
-    if (c->eax) {
-        if (name) PutWide(name, name_size, Str(tname));
-        if (fs) PutWide(fs, fs_size, Str(tfs));
-    }
-    if (tname) HeapFree(tname);
-    if (tfs) HeapFree(tfs);
-}
-K(CancelIo) { Return(c, 1, 1); }
-// Directory change notifications: not available (the game then rescans on its own schedule).
-K(FindFirstChangeNotificationW) {
-    SetLastError(ERROR_NOT_SUPPORTED);
-    Return(c, kInvalidHandle, 3);
-}
-K(FindNextChangeNotification) { Return(c, 0, 1); }
-K(FindCloseChangeNotification) { Return(c, 1, 1); }
-K(EnumResourceNamesA) {
-    Log("EnumResourceNamesA(type %08x): no resources", Arg(c, 1));
-    SetLastError(ERROR_RESOURCE_TYPE_NOT_FOUND);
-    Return(c, 0, 4);
 }
 std::map<std::string, std::string> g_env;  // SetEnvironmentVariableA; under g_env_mutex
 std::mutex g_env_mutex;
@@ -2323,29 +2074,28 @@ K(GetEnvironmentVariableA) {
 }
 
 #undef K
-
 const ImportDef kKernel32[] = {
-    E(GetStartupInfoA), E(GetCommandLineA), E(GetCommandLineW), E(GetStdHandle), E(GetFileType), E(FlushConsoleInputBuffer), E(GetVersion), E(GetVersionExW), E(SetLastError), E(InterlockedIncrement), E(InterlockedExchangeAdd), E(HeapAlloc), E(LocalAlloc), E(LocalFree), E(GlobalAlloc), E(GlobalLock), E(GlobalUnlock), E(GlobalFree), E(GlobalSize), E(GlobalMemoryStatusEx), E(GetSystemInfo), E(SetPriorityClass), E(GetPriorityClass), E(GetThreadPriority), E(SetProcessAffinityMask), E(SetThreadIdealProcessor), E(SetThreadExecutionState), E(GetComputerNameA), E(GetComputerNameExA), E(OpenProcess), E(GetProcessTimes), E(DuplicateHandle), E(SleepEx), E(QueueUserAPC), E(WaitForMultipleObjectsEx), E(ReleaseMutex), E(InitializeCriticalSectionAndSpinCount), E(VirtualQuery), E(GetSystemTime), E(SystemTimeToFileTime), E(GetSystemDefaultLCID), E(GetLocaleInfoW), E(CompareStringW), E(LCMapStringW), E(WideCharToMultiByte), E(CreateFileW), E(GetFileAttributesW), E(SetFileAttributesW), E(DeleteFileW), E(CreateDirectoryW), E(RemoveDirectoryW), E(CopyFileW), E(MoveFileExW), E(LoadLibraryW), E(GetModuleHandleW), E(GetModuleFileNameW), E(FindFirstFileW), E(FindNextFileW), E(GetFullPathNameW), E(GetLongPathNameW), E(GetVolumePathNameW), E(GetSystemDirectoryW), E(GetWindowsDirectoryW), E(GetTempPathW), E(GetVolumeInformationW), E(CancelIo), E(FindFirstChangeNotificationW), E(FindNextChangeNotification), E(FindCloseChangeNotification), E(EnumResourceNamesA), E(SetEnvironmentVariableA), E(GetEnvironmentVariableA),
+    E(GetEnvironmentVariableA),
+    E(GetStartupInfoA), E(GetCommandLineA), E(GetCommandLineW), E(GetStdHandle), E(GetFileType),   E(GetVersionExW), E(SetLastError), E(InterlockedIncrement), E(InterlockedExchangeAdd), E(HeapAlloc), E(LocalAlloc), E(LocalFree), E(GlobalAlloc), E(GlobalLock), E(GlobalUnlock),   E(GlobalMemoryStatusEx), E(GetSystemInfo),   E(GetThreadPriority),  E(SetThreadIdealProcessor),    E(OpenProcess),  E(DuplicateHandle), E(SleepEx),  E(WaitForMultipleObjectsEx), E(ReleaseMutex), E(InitializeCriticalSectionAndSpinCount), E(VirtualQuery), E(GetSystemTime), E(SystemTimeToFileTime),  E(GetLocaleInfoW), E(CompareStringW), E(LCMapStringW), E(WideCharToMultiByte), E(CreateFileW), E(GetFileAttributesW), E(SetFileAttributesW), E(DeleteFileW), E(CreateDirectoryW), E(RemoveDirectoryW), E(CopyFileW),  E(LoadLibraryW), E(GetModuleHandleW), E(GetModuleFileNameW), E(FindFirstFileW), E(FindNextFileW), E(GetFullPathNameW),     E(GetTempPathW),       E(SetEnvironmentVariableA),
     E(GetCurrentProcessId), E(GetCurrentThreadId), E(GetCurrentProcess), E(GetCurrentThread), E(GetTickCount),
     E(QueryPerformanceCounter), E(QueryPerformanceFrequency), E(GetSystemTimeAsFileTime), E(GetLocalTime),
     E(GetTimeZoneInformation), E(InterlockedCompareExchange), E(InterlockedExchange), E(InterlockedDecrement),
-    E(VirtualAlloc), E(VirtualFree), E(GetProcessHeap), E(HeapFree), E(GlobalMemoryStatus), E(GetModuleHandleA),
-    E(LoadLibraryA), E(FreeLibrary), E(GetProcAddress), E(GetModuleFileNameA), E(GetVersionExA),
+    E(VirtualAlloc), E(VirtualFree), E(GetProcessHeap), E(HeapFree),  E(GetModuleHandleA),
+    E(LoadLibraryA), E(FreeLibrary), E(GetProcAddress), E(GetModuleFileNameA),
     E(IsDebuggerPresent), E(SetErrorMode), E(SetUnhandledExceptionFilter), E(UnhandledExceptionFilter),
-    E(OutputDebugStringA), E(RaiseException), E(RtlUnwind), E(TerminateProcess), E(GetLastError), E(FormatMessageA),
+     E(RaiseException), E(RtlUnwind), E(TerminateProcess), E(GetLastError), E(FormatMessageA),
     E(CreateThread), E(ResumeThread), E(SuspendThread), E(SetThreadPriority), E(SetThreadAffinityMask),
-    E(GetProcessAffinityMask), E(GetExitCodeThread), E(TerminateThread), E(ExitThread), E(Sleep),
-    E(ConvertThreadToFiber), E(CreateFiber), E(SwitchToFiber), E(DeleteFiber), E(ConvertFiberToThread),
+    E(GetProcessAffinityMask),  E(GetExitCodeThread), E(TerminateThread), E(ExitThread), E(Sleep),
     E(TlsAlloc), E(TlsFree), E(TlsGetValue), E(TlsSetValue), E(InitializeCriticalSection),
     E(DeleteCriticalSection), E(EnterCriticalSection), E(LeaveCriticalSection), E(TryEnterCriticalSection),
     E(CreateEventA), E(CreateEventW), E(SetEvent), E(ResetEvent), E(CreateSemaphoreA), E(ReleaseSemaphore), E(CreateMutexA),
     E(WaitForSingleObject), E(WaitForMultipleObjects), E(CloseHandle), E(CreateFileA), E(ReadFile), E(WriteFile),
-    E(SetFilePointer), E(GetFileSize), E(SetEndOfFile), E(FlushFileBuffers), E(GetFileTime), E(CompareFileTime),
-    E(DeleteFileA), E(MoveFileA), E(CopyFileA), E(GetFileAttributesA), E(SetFileAttributesA), E(CreateDirectoryA),
-    E(RemoveDirectoryA), E(FindFirstFileA), E(FindNextFileA), E(FindClose), E(GetFullPathNameA),
+    E(SetFilePointer), E(GetFileSize), E(SetEndOfFile), E(FlushFileBuffers), E(GetFileTime),
+    E(DeleteFileA), E(MoveFileA),  E(GetFileAttributesA), E(SetFileAttributesA), E(CreateDirectoryA),
+    E(RemoveDirectoryA),  E(FindNextFileA), E(FindClose), E(GetFullPathNameA),
     E(GetCurrentDirectoryA), E(SetCurrentDirectoryA), E(GetDriveTypeA), E(GetLogicalDrives),
-    E(GetVolumeInformationA), E(GetDiskFreeSpaceExA), E(DeviceIoControl), E(OpenFile), E(MultiByteToWideChar),
-    E(lstrlenW), E(GetACP), E(GetThreadLocale), E(GetSystemDefaultLangID), E(GetLocaleInfoA),
+        E(MultiByteToWideChar),
+    E(lstrlenW), E(GetACP),   E(GetLocaleInfoA),
 };
 #undef E
 ImportRegistrar g_kernel32(kKernel32);

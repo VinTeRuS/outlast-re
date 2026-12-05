@@ -331,8 +331,7 @@ void SelectVulkanDriver() {
     std::string td = Setting("turnip_debug", a840 ? "noubwc" : a8xx ? "sysmem,noubwc" : "");
     if (!td.empty() && td != "0") setenv("TU_DEBUG", td.c_str(), 0);
     if (getenv("TU_DEBUG")) Log("vulkan: %s: Turnip with TU_DEBUG=%s", model.c_str(), getenv("TU_DEBUG"));
-    // Adreno 7xx: black bars/lines in the picture and flicker in screen recordings (Adreno 740: #31 #45; the Spore
-    // port on an S23 Ultra): Turnip's UBWC flag hint fixes that, as on the Windows emulators. turnip_features in
+    // Adreno 7xx: black bars/lines in the picture and flicker in screen recordings (Adreno 740: #31 #45): Turnip's UBWC flag hint fixes that, as on the Windows emulators. turnip_features in
     // outlastre.ini sets FD_DEV_FEATURES ("0" = none).
     const bool a7xx = model.rfind("Adreno7", 0) == 0;
     const std::string fd = Setting("turnip_features", a7xx ? "enable_tp_ubwc_flag_hint=1" : "");

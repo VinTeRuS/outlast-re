@@ -46,7 +46,7 @@ def main():
     LIB = a.lib or LIB
     NDK_NM = a.nm or NDK_NM
     text = open(a.log, errors="replace").read() if a.log else adb(a.serial, "logcat", "-d", "-s", "outlastre")
-    lines = [re.sub(r"^.*?mafia2re: ", "", l) for l in text.splitlines() if "outlastre:" in l or not a.log or True]
+    lines = [re.sub(r"^.*?outlastre: ", "", l) for l in text.splitlines() if "outlastre:" in l or not a.log or True]
     # CPU reports
     reports, cur = [], None
     for l in lines:

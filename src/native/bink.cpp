@@ -27,7 +27,7 @@ extern "C" {
 
 namespace native {
 
-void MovieAudioPush(int track, const float* stereo, int frames, int rate);  // dsound.cpp
+void MovieAudioPush(int track, const float* stereo, int frames, int rate);  // movie_audio.cpp
 void MovieAudioClear();
 
 // Open full-screen movies (not the menu backgrounds), for the touch controls (nativeGameState).
@@ -50,7 +50,7 @@ struct Bink {
     AVFrame* frame = nullptr;
     AVPacket* pkt = nullptr;
     int vstream = -1;
-    // sound: up to 4 audio streams (the tracks the game asked for), each decoded into dsound's movie queue
+    // sound: up to 4 audio streams (the tracks the game asked for), each decoded into the movie audio queue
     AVCodecContext* adec[4] = {};
     int astream[4] = {-1, -1, -1, -1};
     AVFrame* aframe = nullptr;
@@ -126,21 +126,6 @@ bool DecodeNext(Bink* b) {
 #endif
 
 // ---- the API (stdcall) ----
-// The game installs its own file I/O with BinkSetIO and passes names relative to its video folders; find the file in the
-// video folders of the install and its DLCs.
-std::string ResolveBink(const char* name) {
-    std::string path = HostPath(name);
-    if (access(path.c_str(), R_OK) == 0) return path;
-    std::string base = name;
-    if (size_t k = base.find_last_of("\\/"); k != std::string::npos) base = base.substr(k + 1);
-    static const char* kDirs[] = {"C:\\Game\\pc\\sds\\video\\", "C:\\Game\\pc\\dlcs\\cnt_jimmys_vendetta\\sds\\video\\",
-                                  "C:\\Game\\pc\\dlcs\\cnt_betrayal_of_jimmy\\sds\\video\\"};
-    for (const char* d : kDirs) {
-        std::string p = HostPath((std::string(d) + base).c_str());
-        if (access(p.c_str(), R_OK) == 0) return p;
-    }
-    return path;
-}
 
 #ifdef OUTLASTRE_FFMPEG
 int MemRead(void* opaque, uint8_t* buf, int n) {
@@ -165,7 +150,7 @@ void k_BinkOpen(Ctx* c) {  // HBINK BinkOpen(const char* name, u32 flags)
     // UE3 passes the movie's bytes (BINKFROMMEMORY): they start with the Bink signature, the size is at +4
     const uint32_t name = Arg(c, 0);
     const bool in_memory = R8(name) == 'B' && R8(name + 1) == 'I' && R8(name + 2) == 'K';
-    std::string path = in_memory ? "<memory>" : ResolveBink(Str(name));
+    std::string path = in_memory ? "<memory>" : HostPath(Str(name));
     uint32_t flags = Arg(c, 1);
 #ifdef OUTLASTRE_FFMPEG
     if (getenv("OUTLASTRE_NO_VIDEO")) {  // test what a build without FFmpeg does
@@ -214,8 +199,7 @@ void k_BinkOpen(Ctx* c) {  // HBINK BinkOpen(const char* name, u32 flags)
     }
     b->frame = av_frame_alloc();
     b->pkt = av_packet_alloc();
-    // Sound, as binkw32 does it: with BINKSNDTRACK the tracks named by BinkSetSoundTrack (Mafia II: music + one
-    // language's speech), else the first track. Audio streams follow the video one; their id is the Bink track ID.
+    // Sound, as binkw32 does it: with BINKSNDTRACK the tracks named by BinkSetSoundTrack, else the first track. Audio streams follow the video one; their id is the Bink track ID.
     std::string tracks;
     for (unsigned i = 0, t = 0, first = 1; i < b->fmt->nb_streams && t < 4; ++i) {
         AVStream* as = b->fmt->streams[i];
@@ -422,14 +406,12 @@ void k_BinkSetSoundTrack(Ctx* c) {  // void BinkSetSoundTrack(u32 total_tracks, 
     for (uint32_t i = 0; ids && i < n && i < 16; ++i) g_tracks.push_back(R32(ids + 4 * i));
     Return(c, 0, 2);
 }
-void k_One3(Ctx* c) { Return(c, 1, 3); }
 void k_Zero1(Ctx* c) { Return(c, 0, 1); }
 void k_Zero3(Ctx* c) { Return(c, 0, 3); }
 void k_Zero5(Ctx* c) { Return(c, 0, 5); }
 void k_GetError(Ctx* c) { static const uint32_t s = GuestStrdup(""); Return(c, s); }
 // BinkOpenXAudio2 hands back the sound system "open" function for BinkSetSoundSystem: any non-null value
 void k_OpenXAudio2(Ctx* c) { Return(c, 1, 1); }
-void k_Zero2(Ctx* c) { Return(c, 0, 2); }
 
 const ImportDef kBink[] = {
     {"binkw32.dll", "_BinkOpen@8", k_BinkOpen},
@@ -441,17 +423,13 @@ const ImportDef kBink[] = {
     {"binkw32.dll", "_BinkWait@4", k_BinkWait},
     {"binkw32.dll", "_BinkPause@8", k_BinkPause},
     {"binkw32.dll", "_BinkShouldSkip@4", k_Zero1},
-    {"binkw32.dll", "_BinkSetVolume@12", k_One3},
     {"binkw32.dll", "_BinkSetSoundTrack@8", k_BinkSetSoundTrack},
-    {"binkw32.dll", "_BinkGetTrackID@8", k_Zero2},
-    {"binkw32.dll", "_BinkOpenDirectSound@4", k_Zero1}, {"binkw32.dll", "_BinkOpenXAudio2@4", k_OpenXAudio2},
+     {"binkw32.dll", "_BinkOpenXAudio2@4", k_OpenXAudio2},
     {"binkw32.dll", "_BinkGetError@0", k_GetError}, {"binkw32.dll", "_BinkGetRects@8", k_BinkGetRects},
     {"binkw32.dll", "_BinkGetKeyFrame@12", k_Zero3}, {"binkw32.dll", "_BinkGetRealtime@12", k_Zero3},
     {"binkw32.dll", "_BinkGoto@12", k_Zero3}, {"binkw32.dll", "_BinkSetSpeakerVolumes@20", k_Zero5},
     {"binkw32.dll", "_BinkSetSoundSystem@8", k_One2},
-    {"binkw32.dll", "_BinkSetIO@4", k_One1},
     {"binkw32.dll", "_BinkSetIOSize@4", k_One1},
-    {"binkw32.dll", "_BinkSetMemory@8", k_One2},
 };
 ImportRegistrar g_bink(kBink);
 

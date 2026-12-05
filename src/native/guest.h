@@ -116,13 +116,13 @@ struct LoadedImage {
 // Maps a PE32 image at `load_base` (0: its preferred base; otherwise base relocations are applied), resolving
 // imports to thunks. Returns false when the file is unusable.
 bool LoadImage(const char* path, LoadedImage* out, uint32_t load_base = 0);
-// mafia2.exe sits at its preferred base: guest memory is a window of its own (kGuestBase), so nothing on the host
+// OLGame.exe sits at its preferred base: guest memory is a window of its own (kGuestBase), so nothing on the host
 // competes for low guest addresses, and the recompiled code is generated for that base (no --base).
 constexpr uint32_t kEngineBase = 0x00400000u;
 // Extra images (CRT, PhysX, APEX, vorbis: g_extra in kernel32.cpp) live in one range reserved at startup.
 constexpr uint32_t kPhysxBase = 0x10000000u;
 constexpr uint32_t kExtraReserve = 0x00c00000u;
-constexpr uint32_t kEngineReserve = 0x01e00000u;  // image (0x195d000 from 0x400000 = 0x1d5d000) rounded up; kept out of the arena
+constexpr uint32_t kEngineReserve = 0x01e00000u;  // image (0x1a23000 from 0x400000 = 0x1e23000) rounded up; kept out of the arena
 uint32_t FindExport(const LoadedImage& image, const char* name);
 // Static TLS of the image (IMAGE_TLS_DIRECTORY, absolute addresses): every guest thread gets a copy of the template
 // at TEB.ThreadLocalStoragePointer[0] (AttachThread; main.cpp for the main thread, attached before the load).
@@ -157,8 +157,8 @@ void VulkanDriverConfirm();  // vulkan_driver.cpp: the chosen Vulkan driver ran 
 void AutoplayFrame(double ms);  // autoplay.cpp: a presented frame's time, for bench steps
 void DebugAfterDraw(void* dev);  // d3d9.cpp
 extern std::atomic<uint64_t> g_trace_until_ns;
-void TraceAdd(uint32_t va, bool lua = false);
-std::string DebugLuaArgs();  // debug.cpp: arguments of the running Lua C function  // runtime.cpp: call tracing of recompiled functions (debug console `fn`)
+// runtime.cpp: call tracing of recompiled functions (debug console `fn`)
+void TraceAdd(uint32_t va);
 void TraceClear();
 void TraceWatch(uint32_t va, uint32_t addr);
 void TraceLog(uint32_t va);

@@ -1,5 +1,5 @@
 # Recompiler settings for Outlast (GOG 1.0a, OLGame.exe; sha256 in re/target.sha256), read by third_party/x86recomp.
-# Helper addresses from third_party/x86recomp/tools/find_helpers.py (reference: the Mafia II config).
+# Helper addresses from third_party/x86recomp/tools/find_helpers.py.
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

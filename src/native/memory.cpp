@@ -2,7 +2,7 @@
 // inaccessible at startup.
 //
 //   import thunks: an arena block (imports.cpp)
-//   kEngineBase (guest.h) mafia2.exe at its preferred base, below the arena
+//   kEngineBase (guest.h) OLGame.exe at its preferred base, below the arena
 //   0x02000000 .. 0x80000000  arena: VirtualAlloc pages, guest heap, stacks, TEBs (below 2 GiB: the game is not
 //                             large-address aware)
 //
@@ -26,7 +26,7 @@ namespace native {
 
 namespace {
 
-constexpr uint32_t kArenaLo = 0x02200000u;  // Mafia II: the image ends at 0x01d5d000 + 0x400000 = 0x215d000
+constexpr uint32_t kArenaLo = 0x02200000u;  // OLGame.exe: the image (SizeOfImage 0x1a23000) ends at 0x1e23000
 static_assert(kEngineBase + kEngineReserve <= kArenaLo, "the exe must stay below the arena");
 constexpr uint32_t kArenaHi = 0x80000000u;
 constexpr uint64_t kWindow = 1ull << 32;

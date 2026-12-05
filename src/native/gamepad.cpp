@@ -158,32 +158,9 @@ void x_XInputSetState(Ctx* c) {
     Return(c, 0, 2);
 }
 
-void x_XInputGetCapabilities(Ctx* c) {
-    // XINPUT_CAPABILITIES: Type, SubType, Flags, XINPUT_GAMEPAD Gamepad, XINPUT_VIBRATION Vibration
-    std::lock_guard<std::mutex> lock(g_mutex);
-    if (!Fake(Arg(c, 0)) && !Pad(Arg(c, 0))) {
-        Return(c, kNotConnected, 3);
-        return;
-    }
-    uint32_t caps = Arg(c, 2);
-    memset(Ptr<void>(caps), 0, 20);
-    W8(caps, 1);      // XINPUT_DEVTYPE_GAMEPAD
-    W8(caps + 1, 1);  // XINPUT_DEVSUBTYPE_GAMEPAD
-    W16(caps + 4, 0xf3ff);
-    W8(caps + 6, 0xff);
-    W8(caps + 7, 0xff);
-    for (uint32_t i = 0; i < 4; ++i) W16(caps + 8 + 2 * i, 0xffc0);
-    W16(caps + 16, 0xffff);
-    W16(caps + 18, 0xffff);
-    Return(c, 0, 3);
-}
-
 // XInput 1.3 is imported by ordinal: #2 XInputGetState, #3 XInputSetState, #4 XInputGetCapabilities.
 const ImportDef kXInput[] = {
     {"xinput1_3.dll", "#2", x_XInputGetState},         {"xinput1_3.dll", "#3", x_XInputSetState},
-    {"xinput1_3.dll", "#4", x_XInputGetCapabilities},  {"xinput1_3.dll", "XInputGetState", x_XInputGetState},
-    {"xinput1_3.dll", "XInputSetState", x_XInputSetState},
-    {"xinput1_3.dll", "XInputGetCapabilities", x_XInputGetCapabilities},
 };
 ImportRegistrar g_xinput(kXInput);
 

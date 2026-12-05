@@ -1,4 +1,4 @@
-// Native host entry point: replaces Windows' process startup for mafia2.exe. Maps the exe into guest memory at its
+// Native host entry point: replaces Windows' process startup for OLGame.exe. Maps the exe into guest memory at its
 // preferred base, gives the main thread its TEB and static TLS, runs the TLS callbacks and then the exe's own entry
 // point (the MSVC CRT startup, which calls WinMain). From there the game drives itself: it creates its window,
 // runs its message loop (user32.cpp turns SDL events into window messages) and ends through ExitProcess.

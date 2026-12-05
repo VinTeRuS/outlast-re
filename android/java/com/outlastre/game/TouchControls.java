@@ -685,7 +685,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 key(DIR_KEYS[i], want[i]);
             }
         }
-        // Pushed to the rim (with hysteresis): sprint, as with Shift held. Not in a car: Shift looks back there (#41).
+        // Pushed to the rim (with hysteresis): sprint, as with Shift held.
         boolean run = autoRun && stickPointer >= 0 && len > stickR * (stickRun ? 0.85f : 0.95f);
         if (run != stickRun) setRun(run, runButtonHeld);
     }
@@ -1024,7 +1024,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 Color.blue(color));
     }
 
-    /** Prototype's bracket corners around a rectangle. */
+    /** Bracket corners around a rectangle. */
     private void brackets(Canvas c, RectF r, float len, Paint p) {
         c.drawLine(r.left, r.top, r.left + len, r.top, p);
         c.drawLine(r.left, r.top, r.left, r.top + len, p);
