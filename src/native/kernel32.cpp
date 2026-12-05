@@ -1237,9 +1237,9 @@ K(CreateFileA) {
         Log("CreateFileA(%s, %x, disp %u) -> %s", name, access, disposition, fd < 0 ? strerror(errno) : "ok");
         // Likely callers: words of the guest stack that point into the exe's code.
         std::string frames;
-        for (uint32_t i = 0, found = 0; i < 400 && found < 10; ++i) {
+        for (uint32_t i = 0, found = 0; i < 400 && found < 10 && c->esp + 4 * i + 4 <= c->stack_hi; ++i) {
             uint32_t v = R32(c->esp + 4 * i);
-            if (v >= 0x401000 && v < kEngineBase + kEngineReserve && (R8(v - 5) == 0xe8 || R8(v - 6) == 0xff)) {
+            if (v >= 0x401000 && v < g_engine_hi && (R8(v - 5) == 0xe8 || R8(v - 6) == 0xff)) {
                 char b[16];
                 snprintf(b, sizeof b, " %08x", v);
                 frames += b;
