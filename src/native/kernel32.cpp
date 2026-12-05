@@ -1436,6 +1436,16 @@ K(WriteFile) {
         return;
     }
     if (out) W32(out, uint32_t(r));
+    // read_crc = 1: a hash of every read (first 4000), to diff a phone run against the desktop
+    static const bool read_crc = SettingInt("read_crc", 0) != 0;
+    static std::atomic<int> read_crc_left{4000};
+    if (read_crc && r > 0 && read_crc_left-- > 0) {
+        uint32_t h = 2166136261u;
+        const uint8_t* p = Ptr<uint8_t>(buf);
+        for (ssize_t i = 0; i < r; ++i) h = (h ^ p[i]) * 16777619u;
+        const long long at = ov ? (long long)(R32(ov + 8) | (uint64_t(R32(ov + 12)) << 32)) : (long long)lseek(f->fd, 0, SEEK_CUR) - r;
+        Log("readcrc %s @%lld n %zd h %08x", f->win_path.c_str(), at, r, h);
+    }
     if (ov) CompleteOverlapped(ov, uint32_t(r));
     // The engine's own log (UE3 Launch.log, UTF-16 or ANSI) goes into ours too: one file with everything, and it
     // survives a crash (the engine buffers its file)

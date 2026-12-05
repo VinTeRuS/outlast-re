@@ -111,7 +111,13 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Button("ЖУРНАЛ", "txt", KeyEvent.KEYCODE_TAB, 0, true, 136, false, 34, 17, FOOT),
         new Button("ЗАПИСИ", "txt", KeyEvent.KEYCODE_N, 0, true, 180, false, 34, 17, FOOT),
         new Button("УЛИКИ", "txt", KeyEvent.KEYCODE_J, 0, true, 224, false, 34, 17, FOOT),
-        new Button("НАЗАД", "ok", KeyEvent.KEYCODE_ESCAPE, 0, true, 92, false, 34, 17, MENU),
+        // Menus: UE3's menus take the keyboard (arrows, Enter, Esc) — mouse clicks there do not reach them
+        new Button("НАЗАД", "txt", KeyEvent.KEYCODE_ESCAPE, 0, true, 92, false, 34, 19, MENU),
+        new Button("ВВЕРХ", "up", KeyEvent.KEYCODE_DPAD_UP, 0, false, 120, true, 230, 26, MENU),
+        new Button("ВНИЗ", "down", KeyEvent.KEYCODE_DPAD_DOWN, 0, false, 120, true, 90, 26, MENU),
+        new Button("ВЛЕВО", "left", KeyEvent.KEYCODE_DPAD_LEFT, 0, false, 50, true, 160, 26, MENU),
+        new Button("ВПРАВО", "right", KeyEvent.KEYCODE_DPAD_RIGHT, 0, false, 190, true, 160, 26, MENU),
+        new Button("OK", "ok", KeyEvent.KEYCODE_ENTER, 0, true, 90, true, 100, 36, MENU),
         new Button("ПРОПУСТИТЬ", "ok", KeyEvent.KEYCODE_ENTER, 0, false, 0, false, 0, 26, MOVIE),
         new Button("ДЕЙСТВИЕ", "hand", 0, MOUSE_LEFT, true, 66, true, 66, 34, FOOT),
         new Button("КАМКОРДЕР", "cam", 0, MOUSE_RIGHT, true, 164, true, 60, 24, FOOT),
@@ -271,7 +277,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             "* после перезапуска", "* applies after restart", "СБРОС", "RESET", "ГОТОВО", "DONE", "СТИК", "STICK",
             "Перетаскивайте кнопки и стик, нажмите на кнопку, чтобы изменить её размер",
             "Drag the buttons and the stick, tap one to resize it",
-            "Поддержать на Patreon", "Support on Patreon", "Из меню игры", "From the game's menu", 
+            "Telegram-канал", "Telegram channel", "Из меню игры", "From the game's menu", 
             "Графика", "Graphics", "Управление", "Controls", "Интерфейс", "Interface", "Система", "System",
             "GPU-драйвер", "GPU driver", "Встроенный", "Built-in", "Свой", "Custom",
             "Свой драйвер: файл .so или .zip (PanVK для Mali, Turnip для Adreno)", "Custom driver: a .so or .zip file (PanVK for Mali, Turnip for Adreno)",
@@ -1270,28 +1276,23 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private void drawPanel(Canvas c) {
-        c.drawColor(0x99000000);
+        // minimal, like the buttons: a dark veil and white text, no frame
+        c.drawColor(0xb4000000);
         fill.setStyle(Paint.Style.FILL);
-        fill.setColor(0xf00b0b0b);
-        c.drawRect(panel, fill);
-        edge.setStrokeWidth(3 * density);
-        edge.setColor(0x60e6dcc6);
-        c.drawRect(panel, edge);
-        edge.setStrokeWidth(2 * density);
-        edge.setColor(CREAM);
-        brackets(c, panel, 22 * density, edge);
+        fill.setColor(0xd0050505);
+        c.drawRoundRect(panel, 6 * density, 6 * density, fill);
         float pad = 22 * density;
         text.setTextSize(20 * density);
-        text.setColor(CREAM);
+        text.setColor(0xffffffff);
         c.drawText(tr("НАСТРОЙКИ"), panel.centerX(), panel.top + 36 * density, text);
         // Credit, in the corners beside the title.
         text.setTextSize(11 * density);
-        text.setColor(0xffa09880);
+        text.setColor(0x99ffffff);
         text.setTextAlign(Paint.Align.LEFT);
         c.drawText(SetupActivity.CREDIT, panel.left + pad, panel.top + 34 * density, text);
         text.setTextAlign(Paint.Align.RIGHT);
-        text.setColor(0xffffc04d);
-        String support = tr("Поддержать на Patreon");
+        text.setColor(0xccffffff);
+        String support = tr("Telegram-канал");
         c.drawText(support, panel.right - pad, panel.top + 34 * density, text);
         float sw = text.measureText(support);
         supportRect.set(panel.right - pad - sw - 8 * density, panel.top + 14 * density, panel.right - pad + 8 * density,
@@ -1305,10 +1306,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             RectF r = new RectF(panel.left + pad + t * tabW, tabTop, panel.left + pad + (t + 1) * tabW, tabTop + tabH);
             tabRects[t] = r;
             boolean on = t == panelTab;
-            text.setColor(on ? 0xffffffff : 0xffa09880);
+            text.setColor(on ? 0xffffffff : 0x80ffffff);
             c.drawText(tr(TAB_NAMES[t]), r.centerX(), r.centerY() + 5 * density, text);
-            edge.setStrokeWidth((on ? 2.5f : 0.6f) * density);
-            edge.setColor(on ? CREAM : 0x40e8e4da);
+            edge.setStrokeWidth((on ? 2f : 0.6f) * density);
+            edge.setColor(on ? 0xffffffff : 0x30ffffff);
             c.drawLine(r.left + 4 * density, r.bottom, r.right - 4 * density, r.bottom, edge);
         }
         // the tab's settings in two columns

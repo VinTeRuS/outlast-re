@@ -32,6 +32,7 @@
 #include <shared_mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -367,6 +368,11 @@ struct Shadow {
     bool write_back = false;
 };
 std::map<std::pair<void*, uint32_t>, Shadow> g_shadows;  // (object, subresource) -> shadow
+// Video plane locks per (texture, level). Only a level locked on 8+ frames in a row counts as video: the menu's font
+// cache is an L8 texture too, written a few glyphs at a time, and a skipped upload of it loses letters.
+struct PlaneLocks { uint64_t last = 0; uint32_t streak = 0, n = 0; };
+std::map<std::pair<void*, uint32_t>, PlaneLocks> g_plane_locks;
+std::set<std::pair<void*, uint32_t>> g_plane_skipped;           // plane locks that did not reach DXVK
 
 bool IsBlockCompressed(D3DFORMAT f) {
     return f == D3DFMT_DXT1 || f == D3DFMT_DXT2 || f == D3DFMT_DXT3 || f == D3DFMT_DXT4 || f == D3DFMT_DXT5 ||
@@ -528,6 +534,34 @@ uint32_t RectRows(const D3DSURFACE_DESC& d, const RECT* r) {
     return IsBlockCompressed(d.Format) ? (h + 3) / 4 : h;
 }
 
+// lock_stats: where DXVK's texture LockRect time goes, by format/size/pool/kind; the top 6 every 2000 locks (which
+// plain locks wait for the GPU on the phone: the render thread spent a third of its time there).
+void LockTime(const D3DSURFACE_DESC& d, bool rect, DWORD flags, std::chrono::steady_clock::duration took) {
+    static const bool stats = SettingInt("lock_stats", 0) != 0;
+    if (!stats) return;
+    struct Acc { uint64_t n = 0, ns = 0; };
+    static std::mutex m;
+    static std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, int>, Acc> acc;
+    static uint32_t calls = 0;
+    std::lock_guard<std::mutex> l(m);
+    const int kind = (rect ? 3 : 0) + ((flags & D3DLOCK_READONLY) ? 0 : (flags & D3DLOCK_DISCARD) ? 1 : 2);
+    Acc& a = acc[{uint32_t(d.Format), d.Width, d.Height, uint32_t(d.Pool), kind}];
+    ++a.n;
+    a.ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(took).count());
+    if (++calls % 2000) return;
+    std::vector<std::pair<uint64_t, std::string>> top;
+    static const char* kinds[] = {"whole-ro", "whole-disc", "whole-plain", "rect-ro", "rect-disc", "rect-plain"};
+    for (auto& [k, v] : acc) {
+        char s[128];
+        snprintf(s, sizeof s, "fmt %u %ux%u pool %u %s: %llu locks %.1f ms", std::get<0>(k), std::get<1>(k), std::get<2>(k),
+                 std::get<3>(k), kinds[std::get<4>(k)], (unsigned long long)v.n, v.ns / 1e6);
+        top.push_back({v.ns, s});
+    }
+    std::sort(top.rbegin(), top.rend());
+    for (size_t i = 0; i < top.size() && i < 6; ++i) Log("locktime #%zu %s", i + 1, top[i].second.c_str());
+    acc.clear();
+}
+
 // LockRect common part: D3DLOCKED_RECT in guest memory is {INT Pitch; void* pBits} (8 bytes).
 void LockRectCommon(Ctx* c, void* object, uint32_t sub, HRESULT hr, const D3DLOCKED_RECT& lr,
                     const D3DSURFACE_DESC& desc, const RECT* rect, DWORD flags, uint32_t out, int args) {
@@ -610,7 +644,8 @@ const TexAdapt* AdaptOf(void* host) {
 TexAdapt PlanTexture(UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format) {
     if (g_skip_mips < 0) {
 #ifdef __ANDROID__
-        g_skip_mips = SettingInt("texture_skip_mips", 2);  // Mali decodes DXT: memory, not quality, decides here
+        // full textures where the GPU samples DXT itself (Mali-G78 driver r4x does); medium where we decode to RGBA
+        g_skip_mips = SettingInt("texture_skip_mips", g_decode_dxt ? 1 : 0);
         // Full textures decoded from DXT (4x the memory) ran a 6 GB phone out of memory before the menu (884 MiB of top
         // levels, issue #10): below ~7.5 GB of RAM "Full" becomes "Medium".
         if (g_skip_mips == 0 && g_decode_dxt) {
@@ -747,12 +782,13 @@ struct AdaptedLock {
     INT host_pitch = 0;
 };
 std::map<std::pair<void*, uint32_t>, AdaptedLock> g_adapted_locks;
-// adapt_scratch (default 1): the guest-side DXT buffers come from a small pool of reusable ones while a level is
+// adapt_scratch (default 0; 1 BREAKS streamed textures: UE3 re-reads old mips with READONLY locks to copy them into
+// the reallocated texture, and a pooled buffer then holds another texture's data): guest-side DXT buffers from a pool while a level is
 // locked, instead of one kept per texture level (fresh pages for every streamed texture, cold in cache when the
 // decode reads them, and memory that only shrinks when the texture dies). Caller holds g_mutex.
 std::vector<std::pair<uint32_t, uint32_t>> g_scratch;  // {guest address, capacity}
 bool UseScratch() {
-    static const bool on = SettingInt("adapt_scratch", 1) != 0;
+    static const bool on = SettingInt("adapt_scratch", 0) != 0;
     return on;
 }
 uint32_t TakeScratch(uint32_t size, uint32_t* capacity) {
@@ -1301,7 +1337,7 @@ M(IDirect3DQuery9, GetData) {
     // Not timed: up to ~120k calls a second in busy scenes, and two clock reads each showed up in the profile.
     static thread_local uint32_t misses = 0;
 #ifdef __ANDROID__
-    static const bool nowait = SettingInt("query_nowait", 1) != 0;
+    static const bool nowait = SettingInt("query_nowait", 0) != 0;  // Mafia II tuning, off for Outlast
 #else
     static const bool nowait = SettingInt("query_nowait", 0) != 0;
 #endif
@@ -1327,7 +1363,7 @@ M(IDirect3DQuery9, GetData) {
     // On by default on Android: the engine polls each query about once a frame and moves on when it is not ready (no
     // spinning), so "not ready" costs nothing and the coronas stay behind walls.
 #ifdef __ANDROID__
-    static const bool occ_honest_setting = SettingInt("query_occlusion_honest", 1) != 0;
+    static const bool occ_honest_setting = SettingInt("query_occlusion_honest", 0) != 0;  // same as the desktop
 #else
     static const bool occ_honest_setting = SettingInt("query_occlusion_honest", 0) != 0;
 #endif
@@ -1792,7 +1828,12 @@ M(IDirect3DTexture9, LockRect) {
         TexAdapt copy = *a;
         HRESULT hr = AdaptedLockRect(t, level, copy, level, rect, Arg(c, 4), Arg(c, 2),
                                      [&](UINT host_level, D3DLOCKED_RECT* lr) {
-                                         return t->LockRect(host_level, lr, rect, Arg(c, 4));
+                                         const auto t0 = std::chrono::steady_clock::now();
+                                         HRESULT r = t->LockRect(host_level, lr, rect, Arg(c, 4));
+                                         D3DSURFACE_DESC d{};
+                                         t->GetLevelDesc(host_level, &d);  // host format of the adapted level
+                                         LockTime(d, rect != nullptr, Arg(c, 4), std::chrono::steady_clock::now() - t0);
+                                         return r;
                                      });
         Return(c, uint32_t(hr), 5);
         return;
@@ -1805,11 +1846,38 @@ M(IDirect3DTexture9, LockRect) {
     // for the GPU to finish the previous frame (~6 ms per lock on a Pixel 6, a third of the render thread). The old
     // contents are never read, so DISCARD gives DXVK a fresh buffer instead (setting plane_discard).
     static const bool plane_discard = SettingInt("plane_discard", 1) != 0;
-    const bool discard = plane_discard && !rect && desc.Format == D3DFMT_L8 && desc.Pool == D3DPOOL_MANAGED &&
-                         !(flags & (D3DLOCK_READONLY | D3DLOCK_DISCARD));
+    const bool plane = !rect && desc.Format == D3DFMT_L8 && desc.Pool == D3DPOOL_MANAGED &&
+                       !(flags & (D3DLOCK_READONLY | D3DLOCK_DISCARD));
+    // Even with DISCARD a lock of a managed texture costs DXVK ~2.4 ms on a Pixel 6, and UE3 locks every plane of
+    // every in-world video every frame. Only every Nth lock of such a plane reaches DXVK (setting plane_upload_every,
+    // 1 = all); the others write into the shadow only, and their UnlockRect skips DXVK too: the monitors' video
+    // updates at a third of the frame rate.
+#ifdef __ANDROID__
+    static const uint32_t every = uint32_t(std::max(1, SettingInt("plane_upload_every", 3)));
+#else
+    static const uint32_t every = uint32_t(std::max(1, SettingInt("plane_upload_every", 1)));
+#endif
+    if (plane && every > 1) {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        PlaneLocks& p = g_plane_locks[{t, level}];
+        const uint64_t f = g_frames.load(std::memory_order_relaxed);
+        if (f != p.last) p.streak = f == p.last + 1 ? p.streak + 1 : 0;
+        p.last = f;
+        if (p.streak >= 8 && p.n++ % every != 0) {
+            g_plane_skipped.insert({t, level});
+            const uint32_t pitch = (desc.Width + 3) & ~3u;
+            W32(Arg(c, 2), pitch);
+            W32(Arg(c, 2) + 4, ShadowLock(t, level, nullptr, pitch * desc.Height, flags | D3DLOCK_DISCARD));
+            Return(c, 0, 5);
+            return;
+        }
+    }
+    const bool discard = plane_discard && plane;
+    const auto t0 = std::chrono::steady_clock::now();
     HRESULT hr = t->LockRect(level, &lr, rect, discard ? flags | D3DLOCK_DISCARD : flags);
     if (discard && FAILED(hr)) hr = t->LockRect(level, &lr, rect, flags);  // the runtime refused DISCARD here
     else if (discard) flags |= D3DLOCK_DISCARD;
+    LockTime(desc, rect != nullptr, flags, std::chrono::steady_clock::now() - t0);
     LockRectCommon(c, t, level, hr, lr, desc, rect, flags, Arg(c, 2), 5);
 }
 M(IDirect3DTexture9, UnlockRect) {
@@ -1821,6 +1889,29 @@ M(IDirect3DTexture9, UnlockRect) {
         NsTimer timer(g_host_unlock_ns);
         Return(c, host_locked ? uint32_t(t->UnlockRect(level - a->skip)) : 0u, 2);
         return;
+    }
+    {   // a video plane lock that never reached DXVK (plane_upload_every): nothing to unlock there
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        if (g_plane_skipped.erase({t, level})) {
+            Return(c, 0, 2);
+            return;
+        }
+    }
+    // tex_crc = 1: a hash of the data the game wrote into each texture level (first 3000), to diff phone vs desktop
+    static const bool tex_crc = SettingInt("tex_crc", 0) != 0;
+    static std::atomic<int> tex_crc_left{3000};
+    if (tex_crc && tex_crc_left > 0) {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        auto it = g_shadows.find({t, level});
+        if (it != g_shadows.end() && it->second.host && it->second.write_back) {
+            D3DSURFACE_DESC desc;
+            t->GetLevelDesc(a ? level - a->skip : level, &desc);
+            uint32_t h = 2166136261u;
+            const uint8_t* p = Ptr<uint8_t>(it->second.guest);
+            for (uint32_t i = 0; i < it->second.size; ++i) h = (h ^ p[i]) * 16777619u;
+            Log("texcrc #%d fmt %u %ux%u lvl %u n %u h %08x", 3000 - tex_crc_left.fetch_sub(1), unsigned(desc.Format),
+                desc.Width, desc.Height, level, it->second.size, h);
+        }
     }
     ShadowUnlock(t, level);
     NsTimer timer(g_host_unlock_ns);
@@ -2112,7 +2203,7 @@ bool g_rt_env_skip = false;  // ... and that face is not drawn this frame
 std::unordered_map<void*, uint32_t> g_env_binds;  // cube texture -> faces bound this frame (render thread only)
 int EnvFacesPerFrame() {
 #ifdef __ANDROID__
-    static const int n = SettingInt("env_faces_per_frame", 1);
+    static const int n = SettingInt("env_faces_per_frame", 6);  // Mafia II tuning, off for Outlast
 #else
     static const int n = SettingInt("env_faces_per_frame", 6);
 #endif
@@ -2139,7 +2230,7 @@ void RtClassify() {
 // those must be drawn, or the shadow maps stay cleared and light shines through walls.
 bool SkipOcclusionPass() {
 #ifdef __ANDROID__
-    static const bool on = SettingInt("skip_occlusion_pass", 1) != 0;
+    static const bool on = SettingInt("skip_occlusion_pass", 0) != 0;  // Mafia II only: Outlast needs its small targets
 #else
     static const bool on = SettingInt("skip_occlusion_pass", 0) != 0;
 #endif
@@ -2148,7 +2239,7 @@ bool SkipOcclusionPass() {
 void PsChanged(uint32_t handle) {
     g_cur_ps = handle;
 #ifdef __ANDROID__
-    static const bool on = SettingInt("skip_depth_ps", 1) != 0;
+    static const bool on = SettingInt("skip_depth_ps", 0) != 0;  // a Mafia II shader hash
 #else
     static const bool on = SettingInt("skip_depth_ps", 0) != 0;
 #endif

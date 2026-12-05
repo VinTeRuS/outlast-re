@@ -234,13 +234,14 @@ std::atomic<int> g_fps_limit{0};  // 0 = no limit (the swap interval still appli
 }  // namespace native
 
 
-// big.LITTLE: keep the engine's main thread on the fast cores (cpu_capacity >= half of the largest). The scheduler
+// big.LITTLE: keep the engine's main thread on the fast cores (every core above the smallest capacity). The scheduler
 // usually gets there by itself, but a frame-bound thread that waits on the GPU looks idle to it now and then and
 // lands on a small core for a while. Setting big_cores (Android default 1).
 #ifdef __ANDROID__
-// The fast cores (cpu_capacity >= half of the largest); false when not big.LITTLE or unknown.
+// The fast cores (cpu_capacity above the smallest, as for guest threads in kernel32.cpp): Pixel 6 has X1 1024, A76 507,
+// A55 ~160 -> a half-of-largest rule left only the two X1 for main + render + 4 DXVK threads. False when not big.LITTLE.
 static bool BigCoreSet(cpu_set_t* set, int* big_out, int* n_out) {
-    int caps[64] = {}, max_cap = 0, n = 0;
+    int caps[64] = {}, max_cap = 0, min_cap = 0, n = 0;
     for (; n < 64; ++n) {
         char path[96];
         snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpu_capacity", n);
@@ -249,12 +250,13 @@ static bool BigCoreSet(cpu_set_t* set, int* big_out, int* n_out) {
         if (fscanf(f, "%d", &caps[n]) != 1) caps[n] = 0;
         fclose(f);
         if (caps[n] > max_cap) max_cap = caps[n];
+        if (n == 0 || caps[n] < min_cap) min_cap = caps[n];
     }
     if (n == 0 || max_cap == 0) return false;
     CPU_ZERO(set);
     int big = 0;
     for (int i = 0; i < n; ++i) {
-        if (caps[i] * 2 >= max_cap) {
+        if (caps[i] > min_cap) {
             CPU_SET(i, set);
             ++big;
         }
@@ -396,7 +398,7 @@ int main(int argc, char** argv) {
     if (const char* credit = getenv("OUTLASTRE_CREDIT"); !credit || strcmp(credit, kCredit) != 0) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, kCredit,
                                  "This build of the Outlast Android port was modified: the author's credit is missing.\n"
-                                 "The port is made by VinTeRuS - patreon.com/cw/VinTeRuS",
+                                 "The port is made by VinTeRuS - t.me/vinterusports",
                                  nullptr);
         return 1;
     }
