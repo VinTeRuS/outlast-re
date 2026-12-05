@@ -31,7 +31,13 @@ int16_t g_fake_axes[4] = {};  // lx ly rx ry, XInput signs (up is positive)
 bool g_touch_on = false;
 uint16_t g_touch_buttons = 0;
 int16_t g_touch_lx = 0, g_touch_ly = 0;
-bool Touch(uint32_t index) { return g_touch_on && index == 0 && SDL_NumJoysticks() == 0; }
+// Game controllers only: SDL on Android lists the accelerometer as a joystick too (it switched the touch pad off).
+bool AnyController() {
+    for (int j = 0; j < SDL_NumJoysticks(); ++j)
+        if (SDL_IsGameController(j)) return true;
+    return false;
+}
+bool Touch(uint32_t index) { return g_touch_on && index == 0 && !AnyController(); }
 bool Fake(uint32_t index) { return g_fake_on && index == 0; }
 
 // Fills free slots with controllers that are not assigned yet and drops detached ones.
