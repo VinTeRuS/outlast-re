@@ -150,7 +150,7 @@ int SettingInt(const char* key, int def);
 // Android performance hints (perf_hint.cpp): frame budget and per-frame work for the system's CPU clocking.
 void PerfHintStart(int fps_target);
 void PerfHintAddThread(int tid);
-void PerfHintFrame(int64_t work_ns);
+void PerfHintFrame(int64_t start_ns, int64_t total_ns, int64_t cpu_ns, int64_t gpu_ns);  // ADPF, perf_hint.cpp
 std::string TakeIoStats();   // kernel32.cpp: file reads since the last call
 extern std::atomic<uint64_t> g_io_total_bytes;  // kernel32.cpp: bytes read by the game, never reset
 void VulkanDriverConfirm();  // vulkan_driver.cpp: the chosen Vulkan driver ran the game

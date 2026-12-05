@@ -1431,11 +1431,19 @@ M(IDirect3DDevice9, Present) {
     // ADPF: the render thread's CPU time this frame, not the frame's wall time. When the GPU is the limit, the wall
     // time (33 ms against a 16.7 ms target) made Android hold the X1 cores at full clock for nothing: they reached
     // 81 C and the shared thermal budget kept the GPU at 251-302 MHz of its 848.
+    // The GPU time is the frame's wall time (no per-frame GPU timer): the render thread only waits when the GPU is
+    // the limit, and then the power HAL raises the GPU clock (the GPU sat at 251-302 MHz of 848 while frames took
+    // 33 ms, with the phone no longer hot).
     {
         static uint64_t cpu_start = ThreadCpuNs();
+        static auto wall_start = std::chrono::steady_clock::now();
         const uint64_t cpu_now = ThreadCpuNs();
-        PerfHintFrame(int64_t(cpu_now - cpu_start));
+        const auto wall_now = std::chrono::steady_clock::now();
+        const int64_t wall = std::chrono::duration_cast<std::chrono::nanoseconds>(wall_now - wall_start).count();
+        const int64_t start = std::chrono::duration_cast<std::chrono::nanoseconds>(wall_start.time_since_epoch()).count();
+        PerfHintFrame(start, wall, int64_t(cpu_now - cpu_start), wall);
         cpu_start = cpu_now;
+        wall_start = wall_now;
     }
     // fps_limit (outlastre.ini, the settings panel's presets): frames are paced to at most that rate, which keeps a
     // phone cooler (and its clocks up longer) when the game would otherwise run unevenly above it.
