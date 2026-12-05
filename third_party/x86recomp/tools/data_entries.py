@@ -131,7 +131,9 @@ def main():
                         funclets.add(h[0])
                         # linear sweep of the catch funclet: every `mov eax, imm32; ret` exit
                         a, prev = h[0], None
-                        for ins in cs.disasm(code[a - lo:a - lo + 600], a):
+                        # (up to 8 KiB: a catch with many branches ran past 600 bytes and lost its exit, a crash
+                        # in Outlast's Whistleblower code that the base game never reached)
+                        for ins in cs.disasm(code[a - lo:a - lo + 8192], a):
                             if ins.mnemonic == "ret":
                                 if prev is None or prev.mnemonic != "mov" or not prev.op_str.startswith("eax, 0x"):
                                     break
