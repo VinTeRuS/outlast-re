@@ -1428,12 +1428,14 @@ M(IDirect3DDevice9, Present) {
     uint64_t frame = g_frames.fetch_add(1, std::memory_order_relaxed) + 1;  // the watchdog's frame counter (main.cpp)
     SetGameTickThread();  // the presenting thread is the one the stall watch follows (no Hook_GameTick in UE3)
     ApiLog(frame);
-    // ADPF: how long this frame's work took (from the end of the previous Present to now, before any pacing sleep).
+    // ADPF: the render thread's CPU time this frame, not the frame's wall time. When the GPU is the limit, the wall
+    // time (33 ms against a 16.7 ms target) made Android hold the X1 cores at full clock for nothing: they reached
+    // 81 C and the shared thermal budget kept the GPU at 251-302 MHz of its 848.
     {
-        static auto work_start = std::chrono::steady_clock::now();
-        auto now = std::chrono::steady_clock::now();
-        PerfHintFrame(std::chrono::duration_cast<std::chrono::nanoseconds>(now - work_start).count());
-        work_start = now;
+        static uint64_t cpu_start = ThreadCpuNs();
+        const uint64_t cpu_now = ThreadCpuNs();
+        PerfHintFrame(int64_t(cpu_now - cpu_start));
+        cpu_start = cpu_now;
     }
     // fps_limit (outlastre.ini, the settings panel's presets): frames are paced to at most that rate, which keeps a
     // phone cooler (and its clocks up longer) when the game would otherwise run unevenly above it.
