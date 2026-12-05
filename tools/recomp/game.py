@@ -16,5 +16,5 @@ INLINE_IMPORTS = {}
 NATIVE_ALWAYS = True
 NATIVE_OVERRIDES = {0x011176b0, 0x01116f60, 0x010fa3c0, 0x011035c0}  # FMOD reverb DSP: src/native/hot_dsp.h
 TRACE_HOOKS = True
-PRE_HOOKS = {0x69cc30: "Hook_ApplySystemSettings"}  # FSystemSettings::ApplyNewSettings: our render size (game_imports.cpp)
+PRE_HOOKS = {0xff2550: "Hook_ApplySystemSettings"}  # Outlast video settings apply: our render size (game_imports.cpp)
 GATE_HOOKS = {}

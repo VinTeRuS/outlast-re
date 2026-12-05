@@ -271,20 +271,17 @@ int GameStateBits() {
     return movie && frame - movie < 15 ? 4 | 8 : 0;
 }
 }
-// FSystemSettings::ApplyNewSettings(const FSystemSettingsData& New, ...), thiscall: the game profile applies a
-// resolution of its own (1280x720 on a new profile, whatever the mode lists say); the render size we chose
-// (render_height, by the phone's class) wins. FSystemSettingsData: ResX +0x3fc, ResY +0x400.
+// Outlast's video settings apply (0xff2550, thiscall): the resolution comes from the profile's option list (1280x720)
+// unless the object's custom-resolution flag (+0x2ac bit 4) is set, then from +0x648/+0x64c ("### Resolution
+// overriden by custom setting"). The render size we chose (render_height, by the phone's class) is given that way.
 extern "C" void Hook_ApplySystemSettings(Ctx* c) {
     int w = 0, h = 0;
     native::ClientSize(&w, &h);
-    const uint32_t data = native::Arg(c, 0);
-    if (!data || w <= 0 || h <= 0) return;
-    const uint32_t rx = R32(data + 0x3fc), ry = R32(data + 0x400);
-    if (rx != uint32_t(w) || ry != uint32_t(h)) {
-        native::Log("resolution: the game asked %ux%u, using the render size %dx%d", rx, ry, w, h);
-        W32(data + 0x3fc, uint32_t(w));
-        W32(data + 0x400, uint32_t(h));
-    }
+    const uint32_t self = c->ecx;
+    if (!self || w <= 0 || h <= 0) return;
+    W32(self + 0x2ac, R32(self + 0x2ac) | 4);
+    W32(self + 0x648, uint32_t(w));
+    W32(self + 0x64c, uint32_t(h));
 }
 #ifdef __ANDROID__
 #include <jni.h>
