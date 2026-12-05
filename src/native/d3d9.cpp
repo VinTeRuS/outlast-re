@@ -2315,6 +2315,20 @@ void GpuFrame(IDirect3DDevice9* dev, uint64_t frame) {
             for (size_t k = 1; k < g_gpu_stamps.size(); ++k)
                 pass.push_back({double(t[k] - t[k - 1]) * 1000.0 / double(freq), k});
             double total = double(t.back() - t.front()) * 1000.0 / double(freq);
+            // every pass in frame order, one line per 12 (which effects make up the frame)
+            {
+                std::string line;
+                for (size_t k = 0; k < pass.size(); ++k) {
+                    const GpuStamp& st = g_gpu_stamps[pass[k].second];
+                    char b[96];
+                    snprintf(b, sizeof b, " | %s %ud %.2f", st.label.c_str(), st.draws, pass[k].first);
+                    line += b;
+                    if (k % 12 == 11 || k + 1 == pass.size()) {
+                        Log("gpu: order%s", line.c_str());
+                        line.clear();
+                    }
+                }
+            }
             std::sort(pass.rbegin(), pass.rend());
             Log("gpu: frame %llu, %.1f ms on the GPU, %zu passes", (unsigned long long)g_gpu_frame, total, pass.size());
             size_t shown = 0;
