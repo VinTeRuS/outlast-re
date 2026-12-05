@@ -166,10 +166,25 @@ def main():
             if not rec or not (rec[0] == 0xFFFFFFFE or rec[0] < k) or not lo <= rec[2] < hi:
                 break
             seh |= {v for v in rec[1:] if lo <= v < hi}
+    # Inline EH4 frames (no __SEH_prolog4 call): `push -2; push scopetable; push handler` right after the prologue.
+    inline = 0
+    for off in range(0, len(code) - 12):
+        if code[off] != 0x6A or code[off + 1] != 0xFE or code[off + 2] != 0x68 or code[off + 7] != 0x68:
+            continue
+        table = int.from_bytes(code[off + 3:off + 7], "little")
+        recs = set()
+        for k in range(64):
+            rec = rd(table + 16 + 12 * k, 3)
+            if not rec or not (rec[0] == 0xFFFFFFFE or rec[0] < k) or not lo <= rec[2] < hi:
+                break
+            recs |= {v for v in rec[1:] if lo <= v < hi}
+        if recs:
+            inline += 1
+            seh |= recs
     for v in seh:
         if v not in ends:
             found.add(v)
-    print(f"{len(seh_prologs)} __SEH_prolog4, {len(seh)} SEH filters/handlers")
+    print(f"{len(seh_prologs)} __SEH_prolog4, {inline} inline EH4 frames, {len(seh)} SEH filters/handlers")
 
     # Every export in code is an entry: other images call it through their IAT, even when Ghidra merged it into the
     # function before it (msvcr100 __libm_sse2_powf).

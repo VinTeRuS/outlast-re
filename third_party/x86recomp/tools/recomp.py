@@ -819,6 +819,16 @@ class FunctionCompiler:
                 (i.operands[0].imm in SEH_PROLOGS or self.follow_jmp_thunks(i.operands[0].imm) in SEH_PROLOGS)
             if seh:
                 found.add(i.address)
+            # inline EH4 (__try without __SEH_prolog4): `push -2; push scopetable; push handler` before the install;
+            # _EH4_TransferToHandler lands __except blocks on it
+            if install:
+                w = ins[max(0, n - 16):n]
+                for k in range(len(w) - 2):
+                    if (w[k].mnemonic == "push" and w[k].operands[0].type == X.X86_OP_IMM
+                            and w[k].operands[0].imm & 0xffffffff == 0xfffffffe
+                            and all(q.mnemonic == "push" and q.operands[0].type == X.X86_OP_IMM for q in w[k + 1:k + 3])):
+                        found.add(i.address)
+                        break
             if install or prolog:
                 for p in ins[max(0, n - (14 if install else 4)):n]:
                     imm = p.operands[-1] if p.operands else None  # `push handler` (inline install) or `mov eax, handler` (__EH_prolog3 pushes eax)
