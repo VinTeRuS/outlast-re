@@ -1044,7 +1044,103 @@ bool WaitForWindow(int seconds);  // below, with the surface state
 constexpr uint32_t kSamplerStages = 16, kSamplerTypes = 14;  // pixel samplers; vertex/dmap ones (256+) pass through
 uint32_t g_sampler_cache[kSamplerStages][kSamplerTypes];          // value + 1; render thread only
 bool g_state_blocks_used;
-void ForgetSamplerCache() { memset(g_sampler_cache, 0, sizeof g_sampler_cache); }
+// Host-side caches of the other device state setters (render thread only, same rules as the sampler cache: off once
+// state blocks are used, cleared on Reset/CreateDevice). Objects are compared by host pointer: DXVK holds a
+// reference to every bound object, so a bound pointer cannot be freed and reused by another object.
+// Settings: rs_cache (render states), bind_cache (textures, streams, indices, declaration, shaders), const_cache.
+struct DevCache {
+    uint32_t rs[256];  // value + 1
+    void* tex[16], *ib, *decl, *vs, *ps;
+    struct Stream { void* buf; UINT off, stride; } stream[16];
+    bool tex_k[16], ib_k, decl_k, vs_k, ps_k, stream_k[16];
+    UINT freq[16]; bool freq_k[16];
+    float c[2][256][4];
+    bool c_k[2][256];
+} g_dc;
+uint32_t g_dc_skip[10];  // calls not forwarded, indexed like kRedName
+void ForgetSamplerCache() { memset(g_sampler_cache, 0, sizeof g_sampler_cache); memset(&g_dc, 0, sizeof g_dc); }
+template <const char* K> bool DcOn() {
+    static const bool on = SettingInt(K, 1) != 0;
+    return on && !g_state_blocks_used;
+}
+constexpr char kRsK[] = "rs_cache", kBindK[] = "bind_cache", kConstK[] = "const_cache";
+template <class T> bool DcHit(T& v, bool& known, T n) {  // true: already set; else remember
+    if (known && v == n) return true;
+    v = n; known = true;
+    return false;
+}
+void Cached_SetRenderState(Ctx* c) {
+    auto* dev = Host<IDirect3DDevice9>(Arg(c, 0));
+    const DWORD st = Arg(c, 1), v = Arg(c, 2);
+    if (DcOn<kRsK>() && st < 256) {
+        if (g_dc.rs[st] == v + 1) { ++g_dc_skip[0]; Return(c, uint32_t(D3D_OK), 3); return; }
+        g_dc.rs[st] = v + 1;
+    }
+    Return(c, uint32_t(dev->SetRenderState(D3DRENDERSTATETYPE(st), v)), 3);
+}
+void Cached_SetTexture(Ctx* c) {
+    auto* dev = Host<IDirect3DDevice9>(Arg(c, 0));
+    const DWORD st = Arg(c, 1);
+    auto* t = Unwrap<IDirect3DBaseTexture9>(Arg(c, 2));
+    if (st < 16 && DcOn<kBindK>() && DcHit<void*>(g_dc.tex[st], g_dc.tex_k[st], t)) { ++g_dc_skip[2]; Return(c, uint32_t(D3D_OK), 3); return; }
+    Return(c, uint32_t(dev->SetTexture(st, t)), 3);
+}
+void Cached_SetStreamSource(Ctx* c) {
+    auto* dev = Host<IDirect3DDevice9>(Arg(c, 0));
+    const UINT n = Arg(c, 1), off = Arg(c, 3), stride = Arg(c, 4);
+    auto* b = Unwrap<IDirect3DVertexBuffer9>(Arg(c, 2));
+    if (n < 16 && DcOn<kBindK>()) {
+        auto& s = g_dc.stream[n];
+        if (g_dc.stream_k[n] && s.buf == b && s.off == off && s.stride == stride) { ++g_dc_skip[3]; Return(c, uint32_t(D3D_OK), 5); return; }
+        s = {b, off, stride}; g_dc.stream_k[n] = true;
+    }
+    Return(c, uint32_t(dev->SetStreamSource(n, b, off, stride)), 5);
+}
+void Cached_SetStreamSourceFreq(Ctx* c) {
+    const UINT n = Arg(c, 1), f = Arg(c, 2);
+    if (n < 16 && DcOn<kBindK>() && DcHit<UINT>(g_dc.freq[n], g_dc.freq_k[n], f)) { Return(c, uint32_t(D3D_OK), 3); return; }
+    Return(c, uint32_t(Host<IDirect3DDevice9>(Arg(c, 0))->SetStreamSourceFreq(n, f)), 3);
+}
+void Cached_SetIndices(Ctx* c) {
+    auto* b = Unwrap<IDirect3DIndexBuffer9>(Arg(c, 1));
+    if (DcOn<kBindK>() && DcHit<void*>(g_dc.ib, g_dc.ib_k, b)) { ++g_dc_skip[6]; Return(c, uint32_t(D3D_OK), 2); return; }
+    Return(c, uint32_t(Host<IDirect3DDevice9>(Arg(c, 0))->SetIndices(b)), 2);
+}
+void Cached_SetVertexDeclaration(Ctx* c) {
+    auto* d = Unwrap<IDirect3DVertexDeclaration9>(Arg(c, 1));
+    if (DcOn<kBindK>() && DcHit<void*>(g_dc.decl, g_dc.decl_k, d)) { ++g_dc_skip[7]; Return(c, uint32_t(D3D_OK), 2); return; }
+    Return(c, uint32_t(Host<IDirect3DDevice9>(Arg(c, 0))->SetVertexDeclaration(d)), 2);
+}
+void Cached_SetVertexShader(Ctx* c) {
+    auto* v = Unwrap<IDirect3DVertexShader9>(Arg(c, 1));
+    if (DcOn<kBindK>() && DcHit<void*>(g_dc.vs, g_dc.vs_k, v)) { ++g_dc_skip[4]; Return(c, uint32_t(D3D_OK), 2); return; }
+    Return(c, uint32_t(Host<IDirect3DDevice9>(Arg(c, 0))->SetVertexShader(v)), 2);
+}
+void Cached_SetPixelShader(Ctx* c) {
+    auto* p = Unwrap<IDirect3DPixelShader9>(Arg(c, 1));
+    if (DcOn<kBindK>() && DcHit<void*>(g_dc.ps, g_dc.ps_k, p)) { ++g_dc_skip[5]; Return(c, uint32_t(D3D_OK), 2); return; }
+    Return(c, uint32_t(Host<IDirect3DDevice9>(Arg(c, 0))->SetPixelShader(p)), 2);
+}
+// Float constants: only the span from the first to the last register that differs is forwarded.
+void Cached_SetShaderConstantF(Ctx* c, int ps) {
+    auto* dev = Host<IDirect3DDevice9>(Arg(c, 0));
+    UINT start = Arg(c, 1), count = Arg(c, 3);
+    const float* data = reinterpret_cast<const float*>(Ptr<void>(Arg(c, 2)));
+    auto fwd = [&](UINT s, UINT n, const float* d) {
+        return ps ? dev->SetPixelShaderConstantF(s, d, n) : dev->SetVertexShaderConstantF(s, d, n);
+    };
+    if (!DcOn<kConstK>() || start >= 256 || count > 256 - start) { Return(c, uint32_t(fwd(start, count, data)), 4); return; }
+    float (*sh)[4] = g_dc.c[ps];
+    bool* known = g_dc.c_k[ps];
+    UINT lo = count, hi = 0;
+    for (UINT i = 0; i < count; ++i)
+        if (!known[start + i] || memcmp(sh[start + i], data + 4 * i, 16)) { if (lo == count) lo = i; hi = i + 1; }
+    if (lo == count) { ++g_dc_skip[8 + ps]; Return(c, uint32_t(D3D_OK), 4); return; }
+    for (UINT i = lo; i < hi; ++i) { memcpy(sh[start + i], data + 4 * i, 16); known[start + i] = true; }
+    Return(c, uint32_t(fwd(start + lo, hi - lo, data + 4 * lo)), 4);
+}
+void Cached_SetVertexShaderConstantF(Ctx* c) { Cached_SetShaderConstantF(c, 0); }
+void Cached_SetPixelShaderConstantF(Ctx* c) { Cached_SetShaderConstantF(c, 1); }
 M(IDirect3D9, CreateDevice) {
     ForgetSamplerCache();
     D3DPRESENT_PARAMETERS pp = ToHost(Arg(c, 5));
@@ -2589,7 +2685,8 @@ void ApiLog(uint64_t frame) {
             std::string r;
             for (int i = 0; i < 10; ++i) {
                 char b[48];
-                snprintf(b, sizeof b, " %s %.0f/%.0f", kRedName[i], g_red[i] / frames, g_red_all[i] / frames);
+                snprintf(b, sizeof b, " %s %.0f/%.0f skipped %.0f", kRedName[i], g_red[i] / frames, g_red_all[i] / frames, g_dc_skip[i] / frames);
+                g_dc_skip[i] = 0;
                 r += b;
                 g_red[i] = g_red_all[i] = 0;
             }
