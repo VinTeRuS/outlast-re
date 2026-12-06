@@ -388,7 +388,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         }
         int before = context();
         stateKnown = (s & 8) != 0;
-        if ((s & 4) != 0) camUp = false;  // a movie: the camcorder comes back down
         boolean player = (s & 1) != 0;
         if (stateKnown && player != lastPlayer) {
             lastPlayer = player;
@@ -646,7 +645,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             key(b.keycode, crouchOn);
             return;
         }
-        if ("cam".equals(b.icon)) camUp = !camUp;  // the game toggles the camcorder on each press
         if (b.mouseButton != 0) mouseButton(b.mouseButton, true, lastMouseX, lastMouseY);
         else if (b.keycode == KeyEvent.KEYCODE_SHIFT_LEFT) setRun(stickRun, true);
         else key(b.keycode, true);
@@ -669,7 +667,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private long panelOpenedAt;  // the panel's timecode starts here
-    private boolean crouchOn, camUp;  // crouch toggle; camcorder raised (see visible)
+    private boolean crouchOn;  // crouch toggle
     private static final long MIN_HOLD_MS = 100;
     private static final long ZOOM_REPEAT_MS = 90;
 
@@ -729,10 +727,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private boolean visible(Button b) {
         boolean here = (b.ctx & context()) != 0;
         if (editing) return here || b.ctx == MOVIE;
-        // zoom, night vision and battery only while the camcorder is up (tracked from the КАМКОРДЕР taps; a movie
-        // lowers it). shortcut: not read from the game, so a scripted lowering keeps them shown until a movie.
-        if (!camUp && (b.icon.equals("plus") || b.icon.equals("minus") || b.icon.equals("eye") || b.icon.equals("reload")))
-            return false;
         return here && !controlsHidden();
     }
 

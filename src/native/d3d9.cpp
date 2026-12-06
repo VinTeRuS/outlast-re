@@ -1437,14 +1437,17 @@ M(IDirect3DQuery9, GetData) {
     static const int occl_wait_ms = SettingInt("occl_wait_ms", -1);
 #endif
     if (r == S_FALSE && occl_wait_ms >= 0 && q->GetType() == D3DQUERYTYPE_OCCLUSION) {
-        static thread_local IDirect3DQuery9* waiting = nullptr;
+        // The budget is per frame, not per query: UE3 polls many queries in turn, and 2 ms each added up. Once one
+        // timed out, the rest of this frame's unfinished queries answer at once.
         static thread_local std::chrono::steady_clock::time_point since;
+        static thread_local uint64_t since_frame = ~0ull, gave_up_frame = ~0ull;
+        const uint64_t fr = g_frames.load(std::memory_order_relaxed);
         const auto now = std::chrono::steady_clock::now();
-        if (waiting != q) { waiting = q; since = now; }
-        if (now - since >= std::chrono::milliseconds(occl_wait_ms)) {
+        if (since_frame != fr) { since_frame = fr; since = now; }
+        if (gave_up_frame == fr || now - since >= std::chrono::milliseconds(occl_wait_ms)) {
+            gave_up_frame = fr;
             if (Arg(c, 1) && Arg(c, 2) >= 4) W32(Arg(c, 1), 0x10000);  // pixels drawn: visible
             r = S_OK;
-            waiting = nullptr;
             static uint64_t answered = 0;
             if ((++answered & (answered - 1)) == 0) Log("d3d9: occlusion query answered visible after %d ms (%llu so far)", occl_wait_ms, (unsigned long long)answered);
         }
