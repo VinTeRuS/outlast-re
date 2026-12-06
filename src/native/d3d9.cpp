@@ -1937,9 +1937,9 @@ M(IDirect3DTexture9, LockRect) {
     // Even with DISCARD a lock of a managed texture costs DXVK ~2.4 ms on a Pixel 6, and UE3 locks every plane of
     // every in-world video every frame. Only every Nth lock of such a plane reaches DXVK (setting plane_upload_every,
     // 1 = all); the others write into the shadow only, and their UnlockRect skips DXVK too: the monitors' video
-    // updates at a third of the frame rate.
+    // updated at a third of the frame rate when set to 3 (default 1 everywhere: the video as in the original).
 #ifdef __ANDROID__
-    static const uint32_t every = uint32_t(std::max(1, SettingInt("plane_upload_every", 3)));
+    static const uint32_t every = uint32_t(std::max(1, SettingInt("plane_upload_every", 1)));
 #else
     static const uint32_t every = uint32_t(std::max(1, SettingInt("plane_upload_every", 1)));
 #endif
