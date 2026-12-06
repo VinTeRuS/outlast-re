@@ -151,6 +151,13 @@ void ApplyUe3Config(int width, int height) {
 
     Lines f;
     const std::string sys = cfg + "/OLSystemSettings.ini";
+    // Builds of 2026-12-06 wrote DynamicShadows/LightEnvironmentShadows/DepthOfField/Bloom/FXAA = False into this file
+    // (and the game kept them): once, start again from the game's Base + Default values.
+    if (access((cfg + "/.ini_rev2").c_str(), F_OK) != 0) {
+        rename(sys.c_str(), (sys + ".bak").c_str());
+        if (FILE* m = fopen((cfg + "/.ini_rev2").c_str(), "w")) fclose(m);
+        Log("ue3 ini: settings file reset to the game's defaults (once)");
+    }
     if (!Read(sys, &f)) {
         // First start: the engine would write this file from Base + Default; do the same so the first run is already
         // on our values. Default's [Configuration] header is dropped.
@@ -187,7 +194,6 @@ void ApplyUe3Config(int width, int height) {
                 Put(f, s, k, "False");
             for (const char* k : {"DropParticleDistortion", "bAllowDownsampledTranslucency", "CompositeDynamicLights"})
                 Put(f, s, k, "True");
-            Put(f, s, "ShadowFilterQualityBias", "-1");  // fewer PCF taps in each full-screen shadow projection
         }
     }
     Write(sys, f);

@@ -470,8 +470,8 @@ int main(int argc, char** argv) {
     setenv("DXVK_CONFIG", dc.c_str(), 0);
 #ifdef __ANDROID__
     // The fork's Catmull-Rom upscale to the screen took ~3-5 ms of a 300 MHz Mali every frame (14 taps a screen pixel);
-    // present_filter = 1 (default) is one bilinear tap, 0 the sharp upscale.
-    if (SettingInt("present_filter", 1)) setenv("DXVK_PRESENT_BILINEAR", "1", 0);
+    // present_filter = 1 is one bilinear tap, 0 (default) the sharp upscale as before.
+    if (SettingInt("present_filter", 0)) setenv("DXVK_PRESENT_BILINEAR", "1", 0);
 #endif
     // DXVK's compiler thread count and GPL use are internal to it (not queryable without patching): log what we can set;
     // the perf line's "dxvk-shader" thread group shows the real thread count.
