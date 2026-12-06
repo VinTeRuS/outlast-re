@@ -182,9 +182,6 @@ void ApplyUe3Config(int width, int height) {
         Put(f, s, "DetailMode", std::to_string(p.detail));
         Put(f, s, "MaxMultiSamples", "1");
         for (int i = 0; i < 5; ++i) Put(f, s, kPost[i], p.post[i] == '1' ? "True" : "False");
-        // From 900 lines up below high, FXAA (a full-screen pass at the render size, the costliest one at 1080p) is
-        // dropped: at that density the edges are fine without it.
-        if (level < 2 && height >= 900) Put(f, s, "bAllowPostprocessFXAA", "False");
         // Below "high": each of these is one or more full-screen passes or a whole-scene shadow map, and on a phone
         // GPU a pass costs ~0.5-1 ms whatever the resolution (the GPU frame was ~60 passes, 30 ms at 960x540).
         if (level < 2) {
