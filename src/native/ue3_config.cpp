@@ -197,9 +197,6 @@ void ApplyUe3Config(int width, int height) {
             // The dynamic shadow passes (depth map + full-screen projection each) and DOF/separate translucency passes.
             for (const char* k : {"DynamicShadows", "LightEnvironmentShadows", "DepthOfField", "bAllowSeparateTranslucency"})
                 Put(f, s, k, "False");
-            // 8-bit scene colour instead of A16B16G16R16F: halves the bandwidth of every full-size pass (the Mali's limit).
-            if (SettingInt("ue3_ldr_scene", 1)) Put(f, s, "FloatingPointRenderTargets", "False");
-            Put(f, s, "FogVolumes", "False");  // volume fog meshes: extra blended full-screen-ish draws
             if (SettingInt("ue3_bloom_off", 1)) Put(f, s, "Bloom", "False");  // bloom gather/blur chain: ~16 small passes
         }
     }
