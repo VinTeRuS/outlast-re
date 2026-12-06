@@ -56,5 +56,10 @@
             android:launchMode="singleInstance"
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:preferMinimalPostProcessing="true" />
+        <provider
+            android:name="com.outlastre.game.LogSender"
+            android:authorities="com.outlastre.game.logs"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
