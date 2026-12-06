@@ -1556,11 +1556,7 @@ M(IDirect3DDevice9, Present) {
         // GSystemSettings: DynamicShadows, LightEnvironmentShadows, DepthOfField. Setting force_low (default 1).
         static const bool force_low = SettingInt("force_low", 1) != 0;
         if (force_low && g_ue3_level >= 0 && g_ue3_level < 2)
-        {
             for (uint32_t a : {0x1a838e4u, 0x1a838e8u, 0x1a8385cu}) if (R32(a)) W32(a, 0);
-            static const bool bloom_off = SettingInt("ue3_bloom_off", 1) != 0;  // GSystemSettings Bloom: ~16 small passes
-            if (bloom_off && R32(0x1a83864u)) W32(0x1a83864u, 0);
-        }
         cpu_start = cpu_now;
         wall_start = wall_now;
     }
