@@ -37,10 +37,15 @@ public class LogSender extends ContentProvider {
                         .putExtra(Intent.EXTRA_SUBJECT, "Outlast Android logs")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 share.setClipData(android.content.ClipData.newRawUri(ZIP, share.getParcelableExtra(Intent.EXTRA_STREAM)));
-                ctx.startActivity(Intent.createChooser(share, "Отправить логи").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                Intent chooser = Intent.createChooser(share, "Отправить логи").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    try { ctx.startActivity(chooser); }
+                    catch (Exception e) { Toast.makeText(ctx, "Логи: " + e, Toast.LENGTH_LONG).show(); }
+                });
             } catch (Exception e) {
                 new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
-                        Toast.makeText(ctx, "Не удалось собрать логи: " + e, Toast.LENGTH_LONG).show());
+                        Toast.makeText(ctx, "Не удалось собрать логи: " + e + (e.getCause() != null ? " / " + e.getCause() : ""), Toast.LENGTH_LONG).show());
             }
         }).start();
     }
@@ -54,20 +59,24 @@ public class LogSender extends ContentProvider {
                     cfg + "OLSystemSettings.ini", cfg + "OLEngine.ini", cfg + "OLGame.ini", "OLGame/Logs/Launch.log"};
             for (String f : files) {
                 File src = new File(base, f);
-                if (!src.isFile()) continue;
-                z.putNextEntry(new ZipEntry(src.getName()));
-                try (InputStream in = new FileInputStream(src)) { copy(in, z); }
-                z.closeEntry();
+                if (!src.isFile() || !src.canRead()) continue;
+                try (InputStream in = new FileInputStream(src)) {
+                    z.putNextEntry(new ZipEntry(src.getName()));
+                    copy(in, z);
+                    z.closeEntry();
+                } catch (Exception e) { android.util.Log.w("outlastre", "logs: " + f + ": " + e); }
             }
             // The app's own logcat (this and the previous, maybe crashed, process): crash backtraces live there.
-            z.putNextEntry(new ZipEntry("logcat.txt"));
-            Process p = Runtime.getRuntime().exec(new String[] {"logcat", "-d", "-v", "threadtime", "-t", "40000"});
-            try (InputStream in = p.getInputStream()) { copy(in, z); }
-            z.closeEntry();
-            z.putNextEntry(new ZipEntry("device.txt"));
+            try {
+                Process p = Runtime.getRuntime().exec(new String[] {"logcat", "-d", "-v", "threadtime", "-t", "40000"});
+                z.putNextEntry(new ZipEntry("logcat.txt"));
+                try (InputStream in = p.getInputStream()) { copy(in, z); }
+                z.closeEntry();
+            } catch (Exception e) { android.util.Log.w("outlastre", "logs: logcat: " + e); }
             String dev = Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (API "
                     + Build.VERSION.SDK_INT + "), " + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : Build.HARDWARE) + ", " + Build.SUPPORTED_ABIS[0] + "\n"
                     + "app " + ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName + "\n";
+            z.putNextEntry(new ZipEntry("device.txt"));
             z.write(dev.getBytes("UTF-8"));
             z.closeEntry();
         }
