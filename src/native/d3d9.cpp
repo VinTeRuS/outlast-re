@@ -1070,6 +1070,9 @@ template <class T> bool DcHit(T& v, bool& known, T n) {  // true: already set; e
     v = n; known = true;
     return false;
 }
+// D3D9: a *PrimitiveUP draw leaves stream 0 and the index buffer unset; SetFVF replaces the declaration. Without
+// this the next set of the "same" buffer was skipped and meshes lost their vertices (parts of doors gone at a distance).
+void DcForgetUp() { g_dc.stream_k[0] = false; g_dc.ib_k = false; }
 void Cached_SetRenderState(Ctx* c) {
     auto* dev = Host<IDirect3DDevice9>(Arg(c, 0));
     const DWORD st = Arg(c, 1), v = Arg(c, 2);
@@ -1449,6 +1452,15 @@ M(IDirect3DQuery9, GetData) {
 #else
     static const bool nowait = SettingInt("event_nowait", 0) != 0;
 #endif
+    // DXVK answers D3DERR_INVALIDCALL for a query begun before a device reset (a resolution change in the game's video
+    // menu); UE3 treats that as fatal (D3D9Query.cpp:99, crash). Answer "done" instead: an event is signaled, an
+    // occlusion query counts 1 pixel (visible).
+    if (r == D3DERR_INVALIDCALL) {
+        static int logged = 0;
+        if (logged++ < 3) Log("d3d9: GetData on a stale query (type %d) answered as done", int(q->GetType()));
+        if (Arg(c, 1) && Arg(c, 2) >= 4) W32(Arg(c, 1), 1);
+        r = S_OK;
+    }
     if (r == S_FALSE && nowait && q->GetType() == D3DQUERYTYPE_EVENT) {
         if (Arg(c, 1) && Arg(c, 2)) W32(Arg(c, 1), 1);
         r = S_OK;
