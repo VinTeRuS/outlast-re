@@ -216,14 +216,22 @@ extern "C" void RecompDispatch(Ctx* ctx, uint32_t target) {
         !native::g_trace_until_ns.load(std::memory_order_relaxed)) {
         Ctx* saved = tl_ctx;
         tl_ctx = ctx;
+        native::ProbeMark* pm = native::ProbeSelf();
+        const uint32_t prev = pm->cur.load(std::memory_order_relaxed);
+        pm->cur.store(slot + 1, std::memory_order_relaxed);
         native::g_import_fast[slot](ctx);
+        pm->cur.store(prev, std::memory_order_relaxed);
         tl_ctx = saved;
         return;
     }
     if (native::InImportArea(target)) {
         Ctx* saved = tl_ctx;
         tl_ctx = ctx;
+        native::ProbeMark* pm = native::ProbeSelf();
+        const uint32_t prev = pm->cur.load(std::memory_order_relaxed);
+        pm->cur.store(((target - native::g_thunk_base) >> 4) + 1, std::memory_order_relaxed);
         native::DispatchImport(ctx, target);
+        pm->cur.store(prev, std::memory_order_relaxed);
         tl_ctx = saved;
         return;
     }

@@ -74,7 +74,7 @@ LDFLAGS := $(FFMPEG_LIBS) -pthread -L$(DXVK_LIB) -Wl,-rpath,$(DXVK_LIB) -ldxvk_d
 BINARY := outlast-native
 endif
 
-SRCS := main.cpp memory.cpp loader.cpp imports.cpp runtime.cpp thread.cpp kernel32.cpp user32.cpp \
+SRCS := main.cpp probe.cpp memory.cpp loader.cpp imports.cpp runtime.cpp thread.cpp kernel32.cpp user32.cpp \
         advapi32.cpp misc.cpp d3d9.cpp input.cpp dinput.cpp gamepad.cpp config.cpp watchdog.cpp vulkan_driver.cpp \
         perf_hint.cpp stubs.cpp movie_audio.cpp profiler.cpp compat_imports.cpp game_imports.cpp bink.cpp debug.cpp autoplay.cpp ol_imports.cpp xaudio2.cpp ue3_config.cpp hot_dsp.cpp
 EXTRA_IMAGES := physxcore physxcooking physxloader physxextensions nxcharacter apexframework_x86 apex_clothing_x86 apex_destructible_x86 libogg libvorbisfile libvorbis msvcr100 msvcp100

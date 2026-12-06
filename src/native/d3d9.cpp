@@ -1597,6 +1597,7 @@ M(IDirect3DDevice9, Present) {
         if (frame_ms > worst_ms) worst_ms = frame_ms;
         if (frame_ms > 100) ++slow;
         if (frame_ms > 500) Log("perf: stall %.0f ms at frame %llu", frame_ms, (unsigned long long)frame);
+        ProbeFrame(frame_ms, (unsigned long long)frame);  // probe.cpp: where the threads were in a long frame
         AutoplayFrame(frame_ms);
         // Where the render thread's frame went: Present (the previous one) and pacing, query GetData, lock copies.
         static uint64_t l_pr = 0, l_lk = 0;

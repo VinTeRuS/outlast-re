@@ -133,6 +133,11 @@ bool HasImport(const char* dll, const char* name) { return Handlers().count(Key(
 
 bool InImportArea(uint32_t target) { return g_thunk_base && target >= g_thunk_base && target < g_thunk_base + kThunkSize; }
 
+const char* ImportSlotName(uint32_t slot) {  // probe.cpp
+    std::vector<Slot>* sp = g_slots_cache;
+    return sp && slot < sp->size() ? (*sp)[slot].name.c_str() : "?";
+}
+
 bool DispatchImport(Ctx* ctx, uint32_t target) {
     if (!g_thunk_base || target < g_thunk_base || target >= g_thunk_base + kThunkSize) return false;
     uint32_t index = (target - g_thunk_base) / kSlot;
