@@ -18,8 +18,6 @@
 
 #include "guest.h"
 
-int g_ue3_level = -1;  // preset applied (0 low, 1 medium, 2 high), -1 none
-
 namespace native {
 
 extern const char* g_game_dir;
@@ -149,7 +147,6 @@ void ApplyUe3Config(int width, int height) {
         level = std::min(level, DeviceTier() == 0 ? 0 : 1);
         Log("ue3 ini: %llu MB RAM -> quality %d", (unsigned long long)(ram >> 20), level + 1);
     }
-    g_ue3_level = level;
     const Preset& p = kPresets[level];
 
     Lines f;

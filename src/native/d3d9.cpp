@@ -1,4 +1,3 @@
-extern int g_ue3_level;
 #include <time.h>
 #ifdef __ANDROID__
 #include <sys/sysinfo.h>
@@ -1551,12 +1550,6 @@ M(IDirect3DDevice9, Present) {
         const int64_t wall = std::chrono::duration_cast<std::chrono::nanoseconds>(wall_now - wall_start).count();
         const int64_t start = std::chrono::duration_cast<std::chrono::nanoseconds>(wall_start.time_since_epoch()).count();
         PerfHintFrame(start, wall, int64_t(cpu_now - cpu_start), wall);
-        // Below high the game turned dynamic shadows back on at run time (its video-settings apply reads the
-        // bucket values into GSystemSettings: 3-4 shadow maps of ~1-1.5 ms each on a Mali). UBOOL fields of
-        // GSystemSettings: DynamicShadows, LightEnvironmentShadows, DepthOfField. Setting force_low (default 1).
-        static const bool force_low = SettingInt("force_low", 1) != 0;
-        if (force_low && g_ue3_level >= 0 && g_ue3_level < 2)
-            for (uint32_t a : {0x1a838e4u, 0x1a838e8u, 0x1a8385cu}) if (R32(a)) W32(a, 0);
         cpu_start = cpu_now;
         wall_start = wall_now;
     }
