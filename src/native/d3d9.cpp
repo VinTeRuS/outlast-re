@@ -1449,7 +1449,8 @@ M(IDirect3DQuery9, GetData) {
             if (Arg(c, 1) && Arg(c, 2) >= 4) W32(Arg(c, 1), 0x10000);  // pixels drawn: visible
             r = S_OK;
             static uint64_t answered = 0;
-            if ((++answered & (answered - 1)) == 0) Log("d3d9: occlusion query answered visible after %d ms (%llu so far)", occl_wait_ms, (unsigned long long)answered);
+            ++answered;
+            if ((answered & (answered - 1)) == 0) Log("d3d9: occlusion query answered visible after %d ms (%llu so far)", occl_wait_ms, (unsigned long long)answered);
         }
     }
     // Polling an unfinished query in a tight loop costs a whole core (and battery on a phone): later misses yield, and a
