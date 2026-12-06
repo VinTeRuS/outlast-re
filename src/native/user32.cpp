@@ -32,7 +32,8 @@ namespace {
 
 constexpr uint32_t kMainWindow = 0x00010010u;
 uint32_t g_next_window = 0x00010020u;
-int g_width = 1280, g_height = 720;  // client size = render resolution (InitClientSize)
+int g_width = 1280, g_height = 720;
+int g_chosen_w, g_chosen_h;  // InitClientSize's result  // client size = render resolution (InitClientSize)
 int g_window_w = 0, g_window_h = 0;  // the real window
 
 std::mutex g_mutex;
@@ -630,6 +631,8 @@ void InitClientSize(int window_w, int window_h) {
         g_height = window_h;
     }
     Log("render size %dx%d (window %dx%d)", g_width, g_height, window_w, window_h);
+    g_chosen_w = g_width;
+    g_chosen_h = g_height;
     ApplyUe3Config(g_width, g_height);  // ResX/ResY and the quality preset into the game's ini, before it reads them
 }
 
@@ -654,6 +657,13 @@ void DebugClick(int x, int y) {
 void SetClientSize(int w, int h) {
     g_width = w;
     g_height = h;
+}
+
+// The size from the settings panel (render_height): the game's own video menu saved 1280x720 once and then won on
+// every start (the device reset to it moved the client size). The panel is the one place the size is chosen.
+void ChosenSize(int* w, int* h) {
+    *w = g_chosen_w;
+    *h = g_chosen_h;
 }
 
 void ClientSize(int* w, int* h) {

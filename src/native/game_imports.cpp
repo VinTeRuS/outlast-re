@@ -19,6 +19,7 @@
 namespace native {
 
 void ClientSize(int* w, int* h);  // user32.cpp
+void ChosenSize(int* w, int* h);  // user32.cpp
 
 namespace {
 
@@ -276,7 +277,8 @@ int GameStateBits() {
 // overriden by custom setting"). The render size we chose (render_height, by the phone's class) is given that way.
 extern "C" void Hook_ApplySystemSettings(Ctx* c) {
     int w = 0, h = 0;
-    native::ClientSize(&w, &h);
+    native::ChosenSize(&w, &h);
+    if (w <= 0 || h <= 0) native::ClientSize(&w, &h);
     const uint32_t self = c->ecx;
     if (!self || w <= 0 || h <= 0) return;
     W32(self + 0x2ac, R32(self + 0x2ac) | 4);
