@@ -1464,6 +1464,28 @@ M(IDirect3DQuery9, GetData) {
         if (Arg(c, 1) && Arg(c, 2)) W32(Arg(c, 1), 1);
         r = S_OK;
     }
+    // Occlusion queries: UE3 spins on last frame's results, so the render thread waited for the GPU each frame (the
+    // hitch probe showed GetData at up to 76% of 50-100 ms frames). After occl_wait_ms (Android default 2) without a
+    // result the query answers "visible": the object is drawn and the depth test hides what is covered, so the
+    // picture is the same; only culling of that one object is skipped for a frame.
+#ifdef __ANDROID__
+    static const int occl_wait_ms = SettingInt("occl_wait_ms", 2);
+#else
+    static const int occl_wait_ms = SettingInt("occl_wait_ms", -1);
+#endif
+    if (r == S_FALSE && occl_wait_ms >= 0 && q->GetType() == D3DQUERYTYPE_OCCLUSION) {
+        static thread_local IDirect3DQuery9* waiting = nullptr;
+        static thread_local std::chrono::steady_clock::time_point since;
+        const auto now = std::chrono::steady_clock::now();
+        if (waiting != q) { waiting = q; since = now; }
+        if (now - since >= std::chrono::milliseconds(occl_wait_ms)) {
+            if (Arg(c, 1) && Arg(c, 2) >= 4) W32(Arg(c, 1), 0x10000);  // pixels drawn: visible
+            r = S_OK;
+            waiting = nullptr;
+            static uint64_t answered = 0;
+            if ((++answered & (answered - 1)) == 0) Log("d3d9: occlusion query answered visible after %d ms (%llu so far)", occl_wait_ms, (unsigned long long)answered);
+        }
+    }
     // Polling an unfinished query in a tight loop costs a whole core (and battery on a phone): later misses yield, and a
     // longer wait sleeps a little.
     if (r == S_FALSE) {
