@@ -91,7 +91,6 @@ void Run(int seconds) {
     int still = 0;  // 100 ms steps without a new frame
     bool reported = false;
     int stalls = 0;  // short freezes reported this run (#42 #49 #54: 0.5-2 s with the game thread silent)
-    char st0 = 0;
     uint64_t cpu0 = 0, runq0 = 0;
     std::vector<std::pair<int, uint64_t>> others0;  // every guest thread's CPU time at 0.4 s
     for (;;) {
@@ -117,7 +116,7 @@ void Run(int seconds) {
             }
             if (still == 4) {
                 ++stalls;
-                st0 = st, cpu0 = cpu, runq0 = runq;
+                cpu0 = cpu, runq0 = runq;
                 others0.clear();
                 for (const Registered& r : threads) {
                     char ost;

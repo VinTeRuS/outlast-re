@@ -66,7 +66,7 @@ DXVK_LIB ?= $(DXVK)/build-native/src/d3d9
 FFMPEG_CFLAGS := $(shell pkg-config --cflags libavformat libavcodec libavutil 2>/dev/null)
 FFMPEG_LIBS := $(shell pkg-config --libs libavformat libavcodec libavutil 2>/dev/null)
 TARGET_FLAGS := $(if $(FFMPEG_LIBS),-DOUTLASTRE_FFMPEG $(FFMPEG_CFLAGS))
-# FAudio (XAudio2 reimplementation, zlib license) built beside the Prototype port's deps.
+# FAudio (XAudio2 reimplementation, zlib license) (own checkout, see FAUDIO).
 FAUDIO ?= $(HOME)/proto-re-data/deps/FAudio
 FAUDIO_LIB ?= $(FAUDIO)/build-native
 DEP_INCLUDES := -I$(FAUDIO)/include
