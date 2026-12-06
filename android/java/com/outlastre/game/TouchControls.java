@@ -128,8 +128,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Button("ЗУМ +", "plus", 0, 0, true, 240, true, 164, 17, FOOT),
         new Button("ЗУМ −", "minus", 0, 0, true, 240, true, 214, 17, FOOT),
         new Button("БАТАРЕЯ", "reload", KeyEvent.KEYCODE_R, 0, true, 96, true, 236, 17, FOOT),
-        new Button("НАКЛ. Л", "txt", KeyEvent.KEYCODE_Q, 0, false, 70, true, 250, 17, FOOT),
-        new Button("НАКЛ. П", "txt", KeyEvent.KEYCODE_E, 0, false, 190, true, 250, 17, FOOT),
+        new Button("НАКЛ. Л", "txt", KeyEvent.KEYCODE_Q, 0, false, 172, true, 206, 17, FOOT),
+        new Button("НАКЛ. П", "txt", KeyEvent.KEYCODE_E, 0, false, 278, true, 206, 17, FOOT),
     };
 
     // ---- settings ----
@@ -388,6 +388,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         }
         int before = context();
         stateKnown = (s & 8) != 0;
+        if ((s & 4) != 0) camUp = false;  // a movie: the camcorder comes back down
         boolean player = (s & 1) != 0;
         if (stateKnown && player != lastPlayer) {
             lastPlayer = player;
@@ -640,6 +641,12 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             }, ZOOM_REPEAT_MS);
             return;
         }
+        if ("crouch".equals(b.icon)) {  // a toggle: tap to crouch, tap to stand (the key stays down meanwhile)
+            crouchOn = !crouchOn;
+            key(b.keycode, crouchOn);
+            return;
+        }
+        if ("cam".equals(b.icon)) camUp = !camUp;  // the game toggles the camcorder on each press
         if (b.mouseButton != 0) mouseButton(b.mouseButton, true, lastMouseX, lastMouseY);
         else if (b.keycode == KeyEvent.KEYCODE_SHIFT_LEFT) setRun(stickRun, true);
         else key(b.keycode, true);
@@ -649,6 +656,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         pointerButton.remove(b.pointer);
         b.pointer = -1;
         if (b.keycode == 0 && b.mouseButton == 0) return;
+        if ("crouch".equals(b.icon)) return;  // toggle: stays down until the next tap
         // The game reads keys and buttons once a frame: a tap shorter than a frame was pressed and let go between two
         // reads and never seen (#51, a phone with a fast touch screen). Hold at least MIN_HOLD_MS; if the button is
         // pressed again meanwhile, that press keeps it down.
@@ -660,6 +668,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         releaseInput(b);
     }
 
+    private long panelOpenedAt;  // the panel's timecode starts here
+    private boolean crouchOn, camUp;  // crouch toggle; camcorder raised (see visible)
     private static final long MIN_HOLD_MS = 100;
     private static final long ZOOM_REPEAT_MS = 90;
 
@@ -719,6 +729,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private boolean visible(Button b) {
         boolean here = (b.ctx & context()) != 0;
         if (editing) return here || b.ctx == MOVIE;
+        // zoom, night vision and battery only while the camcorder is up (tracked from the КАМКОРДЕР taps; a movie
+        // lowers it). shortcut: not read from the game, so a scripted lowering keeps them shown until a movie.
+        if (!camUp && (b.icon.equals("plus") || b.icon.equals("minus") || b.icon.equals("eye") || b.icon.equals("reload")))
+            return false;
         return here && !controlsHidden();
     }
 
@@ -904,6 +918,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                     if (gearRect.contains(x, y)) {
                         releaseAll();
                         panelOpen = true;
+                        panelOpenedAt = android.os.SystemClock.uptimeMillis();
                         buzz();
                     }
                 } else if (id == modePointer) {
@@ -1052,7 +1067,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private void drawButton(Canvas c, Button b) {
-        final boolean down = b.pointer >= 0;
+        final boolean down = b.pointer >= 0 || (crouchOn && "crouch".equals(b.icon));
         Bitmap bmp = cached(b.label + (down ? ":1:" : ":0:") + b.r, b.r + 12 * density,
                 (cc, x, y) -> paintButton(cc, b, x, y, down));
         blitCentered(c, bmp, b.cx, b.cy);
@@ -1291,22 +1306,54 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private void drawPanel(Canvas c) {
-        // minimal, like the buttons: a dark veil and white text, no frame
-        c.drawColor(0xb4000000);
+        // Outlast's camcorder viewfinder: dark veil, scan lines, cream bracket corners, a blinking REC light, a
+        // timecode and the battery, in the HUD's cream on black.
+        c.drawColor(0xcc000000);
         fill.setStyle(Paint.Style.FILL);
-        fill.setColor(0xd0050505);
-        c.drawRoundRect(panel, 6 * density, 6 * density, fill);
+        fill.setColor(0xe6050505);
+        c.drawRect(panel, fill);
+        fill.setColor(0x0effffff);
+        for (float y = panel.top; y < panel.bottom; y += 3 * density) c.drawRect(panel.left, y, panel.right, y + density, fill);
+        edge.setStyle(Paint.Style.STROKE);
+        edge.setStrokeWidth(2 * density);
+        edge.setColor(CREAM);
+        brackets(c, new RectF(panel.left + 8 * density, panel.top + 8 * density, panel.right - 8 * density,
+                panel.bottom - 8 * density), 22 * density, edge);
+        final long now = android.os.SystemClock.uptimeMillis();
+        if ((now / 600) % 2 == 0) {
+            fill.setColor(REC);
+            c.drawCircle(panel.left + 30 * density, panel.bottom - 26 * density, 5 * density, fill);
+        }
+        text.setTextAlign(Paint.Align.LEFT);
+        text.setTextSize(12 * density);
+        text.setColor(CREAM);
+        c.drawText("REC", panel.left + 40 * density, panel.bottom - 22 * density, text);
+        long secs = (now - panelOpenedAt) / 1000;
+        text.setTextAlign(Paint.Align.RIGHT);
+        c.drawText(String.format(java.util.Locale.ROOT, "%02d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60),
+                panel.right - 64 * density, panel.bottom - 22 * density, text);
+        // battery: outline, tip and four cells
+        float batX = panel.right - 56 * density, batY = panel.bottom - 32 * density, batW = 26 * density, batH = 12 * density;
+        edge.setStrokeWidth(1.5f * density);
+        c.drawRect(batX, batY, batX + batW, batY + batH, edge);
+        fill.setColor(CREAM);
+        c.drawRect(batX + batW, batY + batH * 0.3f, batX + batW + 3 * density, batY + batH * 0.7f, fill);
+        for (int i = 0; i < 4; i++)
+            c.drawRect(batX + 2 * density + i * 6 * density, batY + 2 * density, batX + 6.5f * density + i * 6 * density,
+                    batY + batH - 2 * density, fill);
+        postInvalidateDelayed(600);  // the REC light and the timecode tick
+        text.setTextAlign(Paint.Align.CENTER);
         float pad = 22 * density;
         text.setTextSize(20 * density);
-        text.setColor(0xffffffff);
+        text.setColor(CREAM);
         c.drawText(tr("НАСТРОЙКИ"), panel.centerX(), panel.top + 36 * density, text);
         // Credit, in the corners beside the title.
         text.setTextSize(11 * density);
-        text.setColor(0x99ffffff);
+        text.setColor(alpha(CREAM, 0.6f));
         text.setTextAlign(Paint.Align.LEFT);
         c.drawText(SetupActivity.CREDIT, panel.left + pad, panel.top + 34 * density, text);
         text.setTextAlign(Paint.Align.RIGHT);
-        text.setColor(0xccffffff);
+        text.setColor(alpha(CREAM, 0.8f));
         String support = tr("Telegram-канал");
         c.drawText(support, panel.right - pad, panel.top + 34 * density, text);
         float sw = text.measureText(support);
@@ -1326,10 +1373,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             RectF r = new RectF(panel.left + pad + t * tabW, tabTop, panel.left + pad + (t + 1) * tabW, tabTop + tabH);
             tabRects[t] = r;
             boolean on = t == panelTab;
-            text.setColor(on ? 0xffffffff : 0x80ffffff);
+            text.setColor(on ? CREAM : alpha(CREAM, 0.5f));
             c.drawText(tr(TAB_NAMES[t]), r.centerX(), r.centerY() + 5 * density, text);
             edge.setStrokeWidth((on ? 2f : 0.6f) * density);
-            edge.setColor(on ? 0xffffffff : 0x30ffffff);
+            edge.setColor(on ? CREAM : alpha(CREAM, 0.2f));
             c.drawLine(r.left + 4 * density, r.bottom, r.right - 4 * density, r.bottom, edge);
         }
         // the tab's settings in two columns
@@ -1365,7 +1412,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             text.setColor(CREAM);
             c.drawText("‹", l.centerX(), y + 6 * density, text);
             c.drawText("›", r.centerX(), y + 6 * density, text);
-            text.setColor(0xffffffff);
+            text.setColor(CREAM);
             String shownValue = tr(s.names[s.index]);
             float size = text.getTextSize(), room = 60 * density;  // between the arrows
             float w = text.measureText(shownValue);
