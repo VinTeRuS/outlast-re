@@ -2617,7 +2617,9 @@ template <size_t N> void ApiCounted(Ctx* c) {
     // wall clock (vDSO, ~20 ns) instead of thread CPU time (a syscall that added ~0.5 us a call)
     const auto a = std::chrono::steady_clock::now();
     g_api_fn[N](c);
-    g_api_ns[N] += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count());
+    const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count());
+    g_api_ns[N] += ns;
+    if (ns > 15000000) Log("perf: slow call %s %.1f ms", g_api_name[N], ns / 1e6);  // what a hitch waited in (api_stats = 4)
 }
 template <size_t... N> constexpr std::array<ImportFn, sizeof...(N)> ApiTable(std::index_sequence<N...>) {
     return {&ApiCounted<N>...};
