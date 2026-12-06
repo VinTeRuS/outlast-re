@@ -650,12 +650,6 @@ uint32_t ExtraDllExportImpl(const char* dll, const char* name) {
 K(LoadLibraryA) {
     std::string n = LowerName(Str(Arg(c, 0)));
     if (ExtraByName(n)) {
-        static const bool no_cloth = SettingInt("no_apex_clothing", 0) != 0;
-        if (no_cloth && n == "apex_clothing.dll") {  // debug: the game runs without APEX clothing when the module is missing
-            SetLastError(126);
-            Return(c, 0, 1);
-            return;
-        }
         Return(c, LoadExtraDll(n), 1);
         return;
     }

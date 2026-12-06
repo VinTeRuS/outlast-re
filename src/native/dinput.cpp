@@ -307,14 +307,10 @@ M(GetDeviceState) {
     int32_t dx = 0, dy = 0, dz = 0;
     uint32_t buttons = 0;
     if (d->kind == Kind::Mouse) {
-        // UE3 turns the camera from the buffered events (GetDeviceData). A state read here took part of the motion
-        // away from them, and only while a finger moved (2 mouse reads a frame instead of 1): the camera's pitch got
-        // almost nothing. Setting di_state_motion = 1 gives this read its share of the motion again.
-        static const bool take = SettingInt("di_state_motion", 0) != 0;
-        if (take) TakeMouseMotion(&dx, &dy, &dz);
+        // UE3 turns the camera from the buffered events (GetDeviceData); this state read leaves their motion alone.
         buttons = MouseButtonMask();
         static std::atomic<int> n{0};
-        if (n++ < 20) Log("dinput: mouse GetDeviceState call %d (motion %s)", n.load(), take ? "taken" : "left");
+        if (n++ < 20) Log("dinput: mouse GetDeviceState call %d (motion left)", n.load());
     }
     for (size_t i = 0; i < d->objects.size(); ++i) {
         int32_t ofs = i < d->format_ofs.size() ? d->format_ofs[i] : int32_t(d->objects[i].ofs);
