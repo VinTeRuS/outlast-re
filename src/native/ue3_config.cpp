@@ -188,9 +188,6 @@ void ApplyUe3Config(int width, int height) {
             for (const char* k : {"DropParticleDistortion", "bAllowDownsampledTranslucency", "CompositeDynamicLights"})
                 Put(f, s, k, "True");
             Put(f, s, "ShadowFilterQualityBias", "-1");  // fewer PCF taps in each full-screen shadow projection
-            // The dynamic shadow passes (depth map + full-screen projection each) and DOF/separate translucency passes.
-            for (const char* k : {"DynamicShadows", "LightEnvironmentShadows", "DepthOfField", "bAllowSeparateTranslucency"})
-                Put(f, s, k, "False");
         }
     }
     Write(sys, f);
