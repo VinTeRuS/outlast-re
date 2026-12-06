@@ -1,3 +1,4 @@
+#include <cmath>
 #include <algorithm>
 #include <chrono>
 #include <array>
@@ -219,16 +220,23 @@ void TakeMouseMotion(int32_t* dx, int32_t* dy, int32_t* dz) {
         g_mouse_dy -= *dy;
         if (*dx || *dy) g_last_motion = std::chrono::steady_clock::now();
     } else {
-        // Smoothing (cam_smooth, percent of the pending motion given per read; Android default 55): at ~30 fps a
-        // finger's motion arrived in uneven per-frame chunks and the view jerked; the rest follows in the next reads.
+        // Smoothing by time, not per read (cam_smooth_ms, Android default 30 ms; 0 = off): a share of the pending
+        // finger motion of 1 - exp(-dt / tau) is given each read, so the view follows the finger the same way at 20 or
+        // 60 fps and whether the game reads once or several times a frame (the old fixed 55% a read lagged and then
+        // jumped at low fps).
 #ifdef __ANDROID__
-        static const int smooth = std::max(1, std::min(100, SettingInt("cam_smooth", 55)));
+        static const int tau_ms = std::max(0, SettingInt("cam_smooth_ms", 30));
 #else
-        static const int smooth = std::max(1, std::min(100, SettingInt("cam_smooth", 100)));
+        static const int tau_ms = std::max(0, SettingInt("cam_smooth_ms", 0));
 #endif
-        auto part = [](int32_t v) {
-            if (smooth >= 100 || v == 0) return v;
-            int32_t t = int32_t((int64_t(v) * smooth) / 100);
+        static auto last_read = std::chrono::steady_clock::now();
+        const auto now_read = std::chrono::steady_clock::now();
+        const double dt_ms = std::chrono::duration<double, std::milli>(now_read - last_read).count();
+        last_read = now_read;
+        const double share = tau_ms ? 1.0 - std::exp(-std::min(dt_ms, 200.0) / tau_ms) : 1.0;
+        auto part = [share](int32_t v) {
+            if (share >= 0.999 || v == 0) return v;
+            int32_t t = int32_t(std::lround(v * share));
             return t ? t : (v > 0 ? 1 : -1);
         };
         *dx = part(g_mouse_dx.load());
