@@ -56,8 +56,12 @@ public class LogSender extends ContentProvider {
         try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(out))) {
             String cfg = "native_c/Users/Player/Documents/My Games/Outlast/OLGame/Config/";
             String[] files = {"outlast-native.log", "outlast-native.prev.log", "app_process64_d3d9.log", "outlastre.ini",
-                    cfg + "OLSystemSettings.ini", cfg + "OLEngine.ini", cfg + "OLGame.ini", "OLGame/Logs/Launch.log"};
-            for (String f : files) {
+                    "OLGame/Logs/Launch.log"};
+            // Every ini of the game's user config (OLSystemSettings.ini was missing when named one by one).
+            java.util.List<String> all = new java.util.ArrayList<>(java.util.Arrays.asList(files));
+            String[] inis = new File(base, cfg).list();
+            if (inis != null) for (String n : inis) if (n.toLowerCase().endsWith(".ini")) all.add(cfg + n);
+            for (String f : all) {
                 File src = new File(base, f);
                 if (!src.isFile() || !src.canRead()) continue;
                 try (InputStream in = new FileInputStream(src)) {
