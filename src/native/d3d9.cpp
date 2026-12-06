@@ -796,7 +796,7 @@ void DecodeDxt(D3DFORMAT f, const uint8_t* src, UINT pitch, UINT w, UINT h, uint
 
 // ---- locks of adapted textures ----
 struct AdaptedLock {
-    uint32_t guest = 0, capacity = 0;  // guest buffer in the guest format (pooled: only while locked)
+    uint32_t guest = 0, capacity = 0;  // guest buffer in the guest format 
     bool used = false, readonly = false;
     UINT pitch = 0;
     D3DFORMAT format = D3DFMT_UNKNOWN, decode_format = D3DFMT_A8R8G8B8;
@@ -805,36 +805,6 @@ struct AdaptedLock {
     INT host_pitch = 0;
 };
 std::map<std::pair<void*, uint32_t>, AdaptedLock> g_adapted_locks;
-// adapt_scratch (default 0; 1 BREAKS streamed textures: UE3 re-reads old mips with READONLY locks to copy them into
-// the reallocated texture, and a pooled buffer then holds another texture's data): guest-side DXT buffers from a pool while a level is
-// locked, instead of one kept per texture level (fresh pages for every streamed texture, cold in cache when the
-// decode reads them, and memory that only shrinks when the texture dies). Caller holds g_mutex.
-std::vector<std::pair<uint32_t, uint32_t>> g_scratch;  // {guest address, capacity}
-bool UseScratch() {
-    static const bool on = SettingInt("adapt_scratch", 0) != 0;
-    return on;
-}
-uint32_t TakeScratch(uint32_t size, uint32_t* capacity) {
-    size_t best = g_scratch.size();
-    for (size_t i = 0; i < g_scratch.size(); ++i)
-        if (g_scratch[i].second >= size && (best == g_scratch.size() || g_scratch[i].second < g_scratch[best].second)) best = i;
-    if (best == g_scratch.size()) {
-        *capacity = (size + 0xFFFF) & ~0xFFFFu;  // 64 KB steps: neighbouring mips reuse each other's buffers
-        return HeapAlloc(*capacity);
-    }
-    uint32_t addr = g_scratch[best].first;
-    *capacity = g_scratch[best].second;
-    g_scratch.erase(g_scratch.begin() + long(best));
-    return addr;
-}
-void ReturnScratch(uint32_t addr, uint32_t capacity) {
-    g_scratch.push_back({addr, capacity});
-    if (g_scratch.size() <= 8) return;
-    auto small = std::min_element(g_scratch.begin(), g_scratch.end(),
-                                  [](auto& x, auto& y) { return x.second < y.second; });  // keep the big ones
-    HeapFree(small->first);
-    g_scratch.erase(small);
-}
 uint64_t g_host_unlock_ns = 0;  // render thread's UnlockRect on the host (DXVK upload work)
 std::atomic<uint64_t> g_adapt_lock_ns{0}, g_decode_ns{0}, g_decode_px{0}, g_decode_n{0};  // for the perf line
 
@@ -862,9 +832,7 @@ HRESULT AdaptedLockRect(void* tex, uint32_t sub, const TexAdapt& a, UINT level, 
     std::lock_guard<std::recursive_mutex> lock(g_mutex);
     AdaptedLock& l = g_adapted_locks[{tex, sub}];
     uint32_t size = pitch * rows;
-    if (UseScratch()) {
-        l.guest = TakeScratch(size, &l.capacity);
-    } else if (l.capacity < size) {
+    if (l.capacity < size) {
         if (l.guest) HeapFree(l.guest);
         l.guest = HeapAlloc(size);
         l.capacity = size;
@@ -900,11 +868,6 @@ bool AdaptedUnlock(void* tex, uint32_t sub, bool* host_locked) {
         ++g_decode_n;
     }
     l.host = nullptr;
-    if (UseScratch() && l.guest) {
-        ReturnScratch(l.guest, l.capacity);
-        l.guest = 0;
-        l.capacity = 0;
-    }
     return true;
 }
 
