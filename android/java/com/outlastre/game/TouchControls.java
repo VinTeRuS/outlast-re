@@ -195,7 +195,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         // not stored: shows and changes the user's driver file (GameActivity.customDriver / pickDriver)
         new Setting("GPU-драйвер", "gpu_driver", new String[] {"Встроенный", "Свой"}, new int[] {0, 1}, false),
         // appended: the code above addresses settings by index
-        // 1: FSR 1 upscale from the render size to a 1080p surface (GameActivity.fixSurfaceSize, DXVK_FSR)
+        // 1: FSR 1 upscale from the render size to the screen (DXVK_FSR)
         new Setting("Масштаб", "upscale", new String[] {"Обычный", "FSR"}, new int[] {0, 1}, true),
         // 1: fp16 colour math in pixel shaders (DXVK_MALI_FP16), faster on Mali
         new Setting("Шейдеры FP16", "mali_fp16", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, true),
@@ -598,7 +598,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         SDLActivity.onNativeMouse(mouseState, MotionEvent.ACTION_MOVE, x * surfaceScaleX, y * surfaceScaleY, false);
     }
 
-    // The game's surface can be smaller than this view (GameActivity.fixSurfaceSize): absolute positions go to SDL in
+    // The game's surface can be smaller than this view (none now: scale 1): absolute positions go to SDL in
     // surface pixels.
     static float surfaceScaleX = 1f, surfaceScaleY = 1f;
 

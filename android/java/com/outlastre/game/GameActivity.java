@@ -212,30 +212,6 @@ public class GameActivity extends SDLActivity {
         getWindow().setAttributes(lp);
     }
 
-    /**
-     * Like zwaetschge/outlast-android: with a fixed render size and "Экран: Растянуть" the surface's buffers are that
-     * size, so the display hardware stretches the frame to the screen and DXVK presents with a plain copy instead of a
-     * full-screen filtered scaling pass on the GPU. "Авто" and 16:9 keep the old path.
-     */
-    private void fixSurfaceSize() {
-        android.content.SharedPreferences p = getSharedPreferences("controls", Context.MODE_PRIVATE);
-        final int[] heights = {-1, 540, 720, 900, 1080};  // TouchControls' "Разрешение" choices
-        int i = p.getInt("render_height", 0);
-        boolean fsr = p.getInt("upscale", 0) == 1 && mSurface != null;
-        if (!fsr && (p.getInt("screen_fill", 0) != 1 || i <= 0 || i >= heights.length || mSurface == null)) return;
-        int h = fsr ? 1080 : heights[i], w = (h * 16 / 9 + 4) & ~7;
-        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
-        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-        int sw = Math.max(dm.widthPixels, dm.heightPixels), sh = Math.min(dm.widthPixels, dm.heightPixels);
-        // FSR: DXVK scales the render size up to this 1080p surface, the display stretches it to the screen; "16:9"
-        // keeps the screen's aspect ratio (the game pillarboxes inside it), "Растянуть" a 16:9 surface stretched.
-        if (fsr && p.getInt("screen_fill", 0) != 1) w = (h * sw / sh + 4) & ~7;
-        mSurface.getHolder().setFixedSize(w, h);
-        TouchControls.surfaceScaleX = (float) w / sw;
-        TouchControls.surfaceScaleY = (float) h / sh;
-        android.util.Log.i("outlastre", "surface " + w + "x" + h + " (screen " + sw + "x" + sh + ")");
-    }
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // The native side loads the bundled Vulkan driver (Turnip, on Adreno) from the extracted libraries.
@@ -250,7 +226,6 @@ public class GameActivity extends SDLActivity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);  // no dimming while playing
         pickRefreshRate();
-        fixSurfaceSize();
         // On-screen controls above SDL's surface; they feed SDL keyboard and mouse input.
         controls = new TouchControls(this);
         addContentView(controls, new ViewGroup.LayoutParams(
