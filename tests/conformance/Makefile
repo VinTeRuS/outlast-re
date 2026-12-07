@@ -4,7 +4,7 @@ SRC := ../../src/native
 RT := ../../third_party/x86recomp
 B := ../../build/conf
 TESTS := $(basename $(notdir $(wildcard src/*.c)))
-HOST_SRCS := memory loader imports probe runtime thread kernel32 config compat_imports ol_imports
+HOST_SRCS := memory loader imports runtime thread kernel32 config compat_imports ol_imports
 FLAGS := -DRECOMP_FLAT_MEMORY -DRECOMP_GUEST_BASE=0x1000000000ull -fsigned-char -I$(RT)/runtime
 CC32 := i686-w64-mingw32-gcc
 CFLAGS32 ?= -O2 -fno-builtin -ffreestanding -nostdlib -nostartfiles -Wl,-e,_start -Wl,--strip-debug -Wall $(if $(VERBOSE),-DVERBOSE)
