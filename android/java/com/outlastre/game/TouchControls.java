@@ -164,10 +164,6 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private final Setting[] settings = {
         new Setting("Разрешение", "render_height", new String[] {"Авто", "540p", "720p", "900p", "1080p"},
                 new int[] {-1, 540, 720, 900, 1080}, true),  // Авто: by the phone's SoC class (user32.cpp)
-        // 1: FSR 1 upscale from the render size to a 1080p surface (GameActivity.fixSurfaceSize, DXVK_FSR)
-        new Setting("Масштаб", "upscale", new String[] {"Обычный", "FSR"}, new int[] {0, 1}, true),
-        // 1: fp16 colour math in pixel shaders (DXVK_MALI_FP16), faster on Mali
-        new Setting("Шейдеры FP16", "mali_fp16", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, true),
         new Setting("Текстуры", "texture_skip_mips", new String[] {"Полные", "Средние", "Низкие"},
                 new int[] {0, 1, 2}, true),
         new Setting("Лимит FPS", "fps_limit", new String[] {"Нет", "30", "45", "60"}, new int[] {0, 30, 45, 60},
@@ -198,13 +194,18 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Рендер", "dxvk_version", new String[] {"Авто", "Для старых GPU (1.10)", "Для старых GPU (1.9)", "Стандартный"}, new int[] {0, 110, 19, 2}, true),
         // not stored: shows and changes the user's driver file (GameActivity.customDriver / pickDriver)
         new Setting("GPU-драйвер", "gpu_driver", new String[] {"Встроенный", "Свой"}, new int[] {0, 1}, false),
+        // appended: the code above addresses settings by index
+        // 1: FSR 1 upscale from the render size to a 1080p surface (GameActivity.fixSurfaceSize, DXVK_FSR)
+        new Setting("Масштаб", "upscale", new String[] {"Обычный", "FSR"}, new int[] {0, 1}, true),
+        // 1: fp16 colour math in pixel shaders (DXVK_MALI_FP16), faster on Mali
+        new Setting("Шейдеры FP16", "mali_fp16", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, true),
     };
-    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 0, 1, 0, 0, 0, 0, 0};  // -1: from the phone's language
+    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0};  // -1: from the phone's language
     private static final int LANG = 13, GYRO = 15, LABELS = 16, MOUSE_CAPTURE = 19, GPU_DRIVER = 21;
     // The panel's tabs and the settings (indices above) each shows, in order.
     private static final String[] TAB_NAMES = {"Графика", "Управление", "Интерфейс", "Система"};
     private static final int[][] TABS = {
-        {12, 0, 1, 18, 17, 2, 3},
+        {12, 0, 22, 23, 1, 18, 17, 2, 3},
         {15, 10, 11, 9, 6, 19},
         {13, 14, 4, 5, 16, 7, 8},
         {21, 20},
