@@ -468,6 +468,8 @@ int main(int argc, char** argv) {
     if (std::string extra = Setting("dxvk_config", ""); !extra.empty()) dc += ";" + extra;
     for (char& ch : dc) ch = ch == ',' ? ';' : ch;
     setenv("DXVK_CONFIG", dc.c_str(), 0);
+    // upscale = 1: the fork's FSR 1 (EASU + RCAS) scales the render size to the swap chain (surface is fixed at 1080p)
+    if (SettingInt("upscale", 0)) setenv("DXVK_FSR", "1", 0);
 #ifdef __ANDROID__
     // The fork's Catmull-Rom upscale to the screen took ~3-5 ms of a 300 MHz Mali every frame (14 taps a screen pixel);
     // present_filter = 1 is one bilinear tap, 0 (default) the sharp upscale as before.
