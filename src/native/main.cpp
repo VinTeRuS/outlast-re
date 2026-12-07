@@ -292,6 +292,31 @@ namespace native { void PerfHintAddThread(int tid); }  // perf_hint.cpp
 // the fast cores and into the performance hint session. Setting dxvk_big_cores (Android default 1).
 void PinDxvkThreads() {
 #ifdef __ANDROID__
+    // Called on the UE3 render thread, which bounds the frame (the GPU waits for it): only the biggest cores (X1 on
+    // Pixel 6, about twice an A76 per clock) for it. Setting render_top_cores (Android default 1).
+    static bool render_pinned = false;
+    if (!render_pinned && BigCoresAllowed() && native::SettingInt("render_top_cores", 1)) {
+        render_pinned = true;
+        int caps[64] = {}, max_cap = 0, n = 0;
+        for (; n < 64; ++n) {
+            char path[96];
+            snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpu_capacity", n);
+            FILE* f = fopen(path, "r");
+            if (!f) break;
+            if (fscanf(f, "%d", &caps[n]) != 1) caps[n] = 0;
+            fclose(f);
+            if (caps[n] > max_cap) max_cap = caps[n];
+        }
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        int top = 0;
+        for (int i = 0; i < n; ++i)
+            if (max_cap > 0 && caps[i] == max_cap) { CPU_SET(i, &set); ++top; }
+        if (top > 0 && top < n) {
+            int r = sched_setaffinity(int(gettid()), sizeof(set), &set);
+            native::Log("render thread %d pinned to the %d biggest of %d cores%s", int(gettid()), top, n, r == 0 ? "" : " (failed)");
+        }
+    }
     static const bool on = BigCoresAllowed() && native::SettingInt("dxvk_big_cores", 1);
     static int found = 0, scans = 0;
     static std::vector<int> done;
