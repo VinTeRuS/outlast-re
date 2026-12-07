@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <sched.h>
+#include <sys/resource.h>
 #include <sys/sysinfo.h>
 #include <signal.h>
 #include <ucontext.h>
@@ -316,6 +317,9 @@ void PinDxvkThreads() {
             int r = sched_setaffinity(int(gettid()), sizeof(set), &set);
             native::Log("render thread %d pinned to the %d biggest of %d cores%s", int(gettid()), top, n, r == 0 ? "" : " (failed)");
         }
+        // the frame waits on this thread and the DXVK threads it feeds: above the default priority like UE3's own
+        // raised threads (nice -4 is allowed for apps)
+        setpriority(PRIO_PROCESS, id_t(gettid()), -4);
     }
     static const bool on = BigCoresAllowed() && native::SettingInt("dxvk_big_cores", 1);
     static int found = 0, scans = 0;
@@ -342,6 +346,7 @@ void PinDxvkThreads() {
         done.push_back(tid);
         ++found;
         PinTid(tid, name);
+        setpriority(PRIO_PROCESS, id_t(tid), -4);
         native::PerfHintAddThread(tid);
     }
     closedir(d);
@@ -484,7 +489,7 @@ int main(int argc, char** argv) {
     InitD3D9Bridge();
     setenv("DXVK_WSI_DRIVER", "SDL2", 0);  // DXVK native: the HWNDs we pass are SDL windows
     SelectVulkanDriver();
-    if (SettingInt("present_stats", 0)) setenv("DXVK_PRESENT_STATS", "1", 0);
+    if (SettingInt("present_stats", 1)) setenv("DXVK_PRESENT_STATS", "1", 0);
     if (std::string hud = Setting("dxvk_hud", ""); !hud.empty()) setenv("DXVK_HUD", hud.c_str(), 1);
     // d3d9.freeManagedCopies (the fork's Android default) drops a managed texture's CPU copy after upload, so every
     // later LockRect reads the image back and waits for the GPU to finish the frame: Outlast locks managed textures
