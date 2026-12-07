@@ -166,6 +166,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 new int[] {-1, 540, 720, 900, 1080}, true),  // Авто: by the phone's SoC class (user32.cpp)
         // 1: FSR 1 upscale from the render size to a 1080p surface (GameActivity.fixSurfaceSize, DXVK_FSR)
         new Setting("Масштаб", "upscale", new String[] {"Обычный", "FSR"}, new int[] {0, 1}, true),
+        // 1: fp16 colour math in pixel shaders (DXVK_MALI_FP16), faster on Mali
+        new Setting("Шейдеры FP16", "mali_fp16", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, true),
         new Setting("Текстуры", "texture_skip_mips", new String[] {"Полные", "Средние", "Низкие"},
                 new int[] {0, 1, 2}, true),
         new Setting("Лимит FPS", "fps_limit", new String[] {"Нет", "30", "45", "60"}, new int[] {0, 30, 45, 60},
