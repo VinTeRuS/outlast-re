@@ -199,13 +199,15 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Масштаб", "upscale", new String[] {"Обычный", "FSR"}, new int[] {0, 1}, true),
         // 1: fp16 colour math in pixel shaders (DXVK_MALI_FP16), faster on Mali
         new Setting("Шейдеры FP16", "mali_fp16", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, true),
+        // 1: DXVK_PRESENT_DEPTH=2, the render thread runs a frame ahead of the screen
+        new Setting("Очередь кадров", "present_depth", new String[] {"1", "2"}, new int[] {0, 1}, true),
     };
-    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0};  // -1: from the phone's language
+    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0};  // -1: from the phone's language
     private static final int LANG = 13, GYRO = 15, LABELS = 16, MOUSE_CAPTURE = 19, GPU_DRIVER = 21;
     // The panel's tabs and the settings (indices above) each shows, in order.
     private static final String[] TAB_NAMES = {"Графика", "Управление", "Интерфейс", "Система"};
     private static final int[][] TABS = {
-        {12, 0, 22, 23, 1, 18, 17, 2, 3},
+        {12, 0, 22, 23, 24, 1, 18, 17, 2, 3},
         {15, 10, 11, 9, 6, 19},
         {13, 14, 4, 5, 16, 7, 8},
         {21, 20},
