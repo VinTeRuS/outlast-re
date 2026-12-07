@@ -79,12 +79,26 @@ public class LogSender extends ContentProvider {
             } catch (Exception e) { android.util.Log.w("outlastre", "logs: logcat: " + e); }
             String dev = Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " (API "
                     + Build.VERSION.SDK_INT + "), " + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : Build.HARDWARE) + ", " + Build.SUPPORTED_ABIS[0] + "\n"
-                    + "app " + ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName + "\n";
+                    + "app " + ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName + "\n"
+                    + heat(ctx);
             z.putNextEntry(new ZipEntry("device.txt"));
             z.write(dev.getBytes("UTF-8"));
             z.closeEntry();
         }
         return out;
+    }
+
+    // Throttling explains most fps swings: thermal status (0 none .. 6 shutdown), battery temperature and charging.
+    private static String heat(android.content.Context ctx) {
+        StringBuilder s = new StringBuilder();
+        try {
+            if (Build.VERSION.SDK_INT >= 29)
+                s.append("thermal status ").append(((android.os.PowerManager) ctx.getSystemService(android.content.Context.POWER_SERVICE)).getCurrentThermalStatus()).append("\n");
+            android.content.Intent b = ctx.registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            if (b != null) s.append("battery ").append(b.getIntExtra("temperature", 0) / 10f).append(" C, ")
+                    .append(b.getIntExtra("level", -1)).append("%, plugged ").append(b.getIntExtra("plugged", 0)).append("\n");
+        } catch (Exception e) { s.append("heat: ").append(e).append("\n"); }
+        return s.toString();
     }
 
     private static void copy(InputStream in, OutputStream out) throws java.io.IOException {
