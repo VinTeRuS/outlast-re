@@ -584,14 +584,18 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         }
         lastMouseX = x;
         lastMouseY = y;
-        SDLActivity.onNativeMouse(mouseState, action, x, y, false);
+        SDLActivity.onNativeMouse(mouseState, action, x * surfaceScaleX, y * surfaceScaleY, false);
     }
 
     private void mouseMoveTo(float x, float y) {
         lastMouseX = x;
         lastMouseY = y;
-        SDLActivity.onNativeMouse(mouseState, MotionEvent.ACTION_MOVE, x, y, false);
+        SDLActivity.onNativeMouse(mouseState, MotionEvent.ACTION_MOVE, x * surfaceScaleX, y * surfaceScaleY, false);
     }
+
+    // The game's surface can be smaller than this view (GameActivity.fixSurfaceSize): absolute positions go to SDL in
+    // surface pixels.
+    static float surfaceScaleX = 1f, surfaceScaleY = 1f;
 
     private float moveRestX, moveRestY;  // SDL takes whole pixels: carry the fractions
 
