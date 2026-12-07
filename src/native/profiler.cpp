@@ -190,11 +190,12 @@ void StartProfiler() {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGPROF, &sa, nullptr);
     itimerval t {};
-    t.it_interval.tv_usec = 1000;
-    t.it_value.tv_usec = 1000;
+    // 5 ms: each sample interrupts a thread (2+ cores busy -> ~2000 signals/s at 1 ms); 5 ms still finds hot spots.
+    t.it_interval.tv_usec = 5000;
+    t.it_value.tv_usec = 5000;
     setitimer(ITIMER_PROF, &t, nullptr);
     std::thread(Report).detach();
-    Log("profiler: sampling every 1 ms of CPU time, module base %lx", (unsigned long)g_base);
+    Log("profiler: sampling every 5 ms of CPU time, module base %lx", (unsigned long)g_base);
 }
 
 }  // namespace native
