@@ -47,7 +47,27 @@ typedef void (*RecompFn)(Ctx*);
 
 /* Calls guest address `target`: a recompiled function when one exists, otherwise the host fallback (the
  * original native code in the prototype). The caller has already pushed the return address. */
+#ifdef RECOMP_FLAT_MEMORY
+/* Native host: indirect calls (virtual calls, jump tables) probe the recent-target table inline and call a hit
+ * directly; a miss, and every constant target (imports, thunks), goes through RecompDispatchSlow. The table only
+ * holds recompiled functions found by RecompLookup, so a hit is exactly what RecompDispatchSlow would call. */
+void RecompDispatchSlow(Ctx* ctx, uint32_t target);
+RecompFn RecompLookup(uint32_t target);
+extern uint64_t RecompHot[1u << 16];  /* (va << 32 | code offset from RecompLookup), see runtime.cpp */
+extern uint32_t RecompHotShift;
+static inline __attribute__((always_inline)) void RecompDispatch(Ctx* ctx, uint32_t target) {
+    if (!__builtin_constant_p(target)) {
+        const uint64_t v = __atomic_load_n(&RecompHot[(target * 2654435761u) >> RecompHotShift], __ATOMIC_RELAXED);
+        if (__builtin_expect((uint32_t)(v >> 32) == target && target, 1)) {
+            ((RecompFn)((uintptr_t)&RecompLookup + (intptr_t)(int32_t)(uint32_t)v))(ctx);
+            return;
+        }
+    }
+    RecompDispatchSlow(ctx, target);
+}
+#else
 void RecompDispatch(Ctx* ctx, uint32_t target);
+#endif
 /* Call tracing (configs with TRACE_HOOKS): the host switches g_recomp_trace and logs in RecompTrace. */
 extern volatile int g_recomp_trace;
 void RecompTrace(Ctx* ctx, uint32_t va);
