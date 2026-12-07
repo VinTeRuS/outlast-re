@@ -981,16 +981,8 @@ K(ExitThread) {
 }
 K(Sleep) {
     uint32_t ms = Arg(c, 0);
-    if (ms == 0) {
-        // A thread polling with Sleep(0) back to back (UE3 spin waits) gets sched_yield returning at once, i.e. a
-        // whole core: after 32 calls in a row (gaps under 100 us) it sleeps 50 us per call instead.
-        static thread_local uint32_t spins = 0;
-        static thread_local std::chrono::steady_clock::time_point last;
-        if (std::chrono::steady_clock::now() - last > std::chrono::microseconds(100)) spins = 0;
-        if (++spins > 32) std::this_thread::sleep_for(std::chrono::microseconds(50));
-        else std::this_thread::yield();
-        last = std::chrono::steady_clock::now();
-    } else std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    if (ms == 0) std::this_thread::yield();
+    else std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     Return(c, 0, 1);
 }
 // ---- TLS ----
