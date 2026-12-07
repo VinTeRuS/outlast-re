@@ -1396,6 +1396,7 @@ M(IDirect3D9, GetAdapterIdentifier) {
     Return(c, uint32_t(r), 4);
 }
 
+static std::unordered_map<IDirect3DQuery9*, uint32_t> g_occl_last;  // render thread only (UE3 polls queries there)
 M(IDirect3DQuery9, GetData) {
     // Not timed: up to ~120k calls a second in busy scenes, and two clock reads each showed up in the profile.
     static thread_local uint32_t misses = 0;
@@ -1436,6 +1437,7 @@ M(IDirect3DQuery9, GetData) {
 #else
     static const int occl_wait_ms = SettingInt("occl_wait_ms", -1);
 #endif
+    if (r == S_OK && Arg(c, 1) && Arg(c, 2) >= 4 && q->GetType() == D3DQUERYTYPE_OCCLUSION) g_occl_last[q] = R32(Arg(c, 1));
     if (r == S_FALSE && occl_wait_ms >= 0 && q->GetType() == D3DQUERYTYPE_OCCLUSION) {
         // The budget is per frame, not per query: UE3 polls many queries in turn, and 2 ms each added up. Once one
         // timed out, the rest of this frame's unfinished queries answer at once.
@@ -1446,7 +1448,11 @@ M(IDirect3DQuery9, GetData) {
         if (since_frame != fr) { since_frame = fr; since = now; }
         if (gave_up_frame == fr || now - since >= std::chrono::milliseconds(occl_wait_ms)) {
             gave_up_frame = fr;
-            if (Arg(c, 1) && Arg(c, 2) >= 4) W32(Arg(c, 1), 0x10000);  // pixels drawn: visible
+            // this query's last finished result (culling as the game had it, no extra draws); visible if it never finished
+            if (Arg(c, 1) && Arg(c, 2) >= 4) {
+                auto it = g_occl_last.find(q);
+                W32(Arg(c, 1), it != g_occl_last.end() ? it->second : 0x10000);
+            }
             r = S_OK;
             static uint64_t answered = 0;
             ++answered;
