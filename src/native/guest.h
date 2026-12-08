@@ -150,7 +150,9 @@ int SettingInt(const char* key, int def);
 // Android performance hints (perf_hint.cpp): frame budget and per-frame work for the system's CPU clocking.
 void PerfHintStart(int fps_target);
 void PerfHintAddThread(int tid);
-struct ProbeMark { std::atomic<uint32_t> cur{0}; int tid = 0; };  // probe.cpp
+// One cache line each: written twice per import call by its thread, and 8-byte marks side by side made the render,
+// game and audio threads take the same line from each other's cores (false sharing).
+struct alignas(64) ProbeMark { std::atomic<uint32_t> cur{0}; int tid = 0; };  // probe.cpp
 ProbeMark* ProbeSelf();
 void ProbeFrame(double frame_ms, unsigned long long frame);
 void PerfHintFrame(int64_t start_ns, int64_t total_ns, int64_t cpu_ns, int64_t gpu_ns);  // ADPF, perf_hint.cpp
