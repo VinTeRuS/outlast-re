@@ -508,9 +508,6 @@ int main(int argc, char** argv) {
     setenv("DXVK_WSI_DRIVER", "SDL2", 0);  // DXVK native: the HWNDs we pass are SDL windows
     SelectVulkanDriver();
     if (SettingInt("present_stats", 0)) setenv("DXVK_PRESENT_STATS", "1", 0);
-    // HDR render targets at 4 bytes a pixel (DXVK fork d3d9_common_texture.cpp): half the memory traffic of the ~50
-    // full-screen passes a frame. Setting rt_r11 (default 1).
-    if (SettingInt("rt_r11", 1)) setenv("DXVK_RT_R11G11B10", "1", 0);
     if (std::string hud = Setting("dxvk_hud", ""); !hud.empty()) setenv("DXVK_HUD", hud.c_str(), 1);
     // d3d9.freeManagedCopies (the fork's Android default) drops a managed texture's CPU copy after upload, so every
     // later LockRect reads the image back and waits for the GPU to finish the frame: Outlast locks managed textures
