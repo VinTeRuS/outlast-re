@@ -139,14 +139,12 @@ void ApplyUe3Config(int width, int height) {
         mkdir(cfg.c_str(), 0775);
     }
     int level = q ? std::min(q, 3) - 1 : 0;
-    int pool_level = level;  // texture pool: by RAM when the level is chosen automatically
     if (!q) {
         struct sysinfo si{};
         const uint64_t ram = sysinfo(&si) == 0 ? uint64_t(si.totalram) * si.mem_unit : 0;
         level = ram <= 6500ull << 20 ? 0 : ram <= 9500ull << 20 ? 1 : 2;
-        pool_level = level;
         // 60 fps comes first: no phone gets the PC "high" effects by default, weak SoCs get low
-        level = 0;  // every phone: low (the GPU, not the RAM, is what limits a phone)
+        level = std::min(level, DeviceTier() == 0 ? 0 : 1);
         Log("ue3 ini: %llu MB RAM -> quality %d", (unsigned long long)(ram >> 20), level + 1);
     }
     const Preset& p = kPresets[level];
@@ -197,13 +195,6 @@ void ApplyUe3Config(int width, int height) {
             for (const char* k : {"DropParticleDistortion", "bAllowDownsampledTranslucency", "CompositeDynamicLights"})
                 Put(f, s, k, "True");
         }
-        // Low: the post chain's most expensive passes on a phone GPU (each a full-screen pass, ~1 ms on a Mali at 720p).
-        // Fog, enemy shadows and HDR stay: without them the game's look is gone (and LDR bands in the dark).
-        if (level < 1) {
-            for (const char* k : {"DepthOfField", "bEnableForegroundShadowsOnWorld", "bAllowPostprocessFXAA"})
-                Put(f, s, k, "False");
-            Put(f, s, "MaxFilterBlurSampleCount", "4");  // bloom blur taps
-        }
     }
     Write(sys, f);
 
@@ -212,11 +203,11 @@ void ApplyUe3Config(int width, int height) {
     const std::string eng = cfg + "/OLEngine.ini";
     const bool have_engine_ini = Read(eng, &e);
     if (have_engine_ini) {
-        Put(e, "TextureStreaming", "PoolSize", std::to_string(kPresets[pool_level].pool_mb));
+        Put(e, "TextureStreaming", "PoolSize", std::to_string(p.pool_mb));
         Write(eng, e);
     }
     Log("ue3 ini: %dx%d, aniso %d, shadows %d/%d, detail %d, post %s, texture pool %d MB%s", width, height, p.aniso, p.shadow,
-        p.dominant_shadow, p.detail, p.post, kPresets[pool_level].pool_mb, have_engine_ini ? "" : " (OLEngine.ini not written yet, 160)");
+        p.dominant_shadow, p.detail, p.post, p.pool_mb, have_engine_ini ? "" : " (OLEngine.ini not written yet, 160)");
 }
 
 }  // namespace native
