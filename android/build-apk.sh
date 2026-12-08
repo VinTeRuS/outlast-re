@@ -39,7 +39,7 @@ if ls "$GAME_ICON_DIR"/goggame-*.ico >/dev/null 2>&1; then
     GAME_RES=(-R "$OUT/res_game.zip")
 fi
 "$BUILD_TOOLS/aapt2" link -o "$OUT/base.apk" -I "$PLATFORM_JAR" --manifest "$ROOT/android/AndroidManifest.xml" \
-    -R "$OUT/res.zip" "${GAME_RES[@]}" --auto-add-overlay --min-sdk-version 26 --target-sdk-version 35
+    -R "$OUT/res.zip" "${GAME_RES[@]}" --auto-add-overlay --min-sdk-version 29 --target-sdk-version 35
 
 cp "$OUT/dex/classes.dex" "$OUT/pkg/"
 for abi in "${ABIS[@]}"; do

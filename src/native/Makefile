@@ -33,7 +33,9 @@ OUT ?= ../../build/android/$(ABI)
 # arm64: ARMv8.2 + RCpc (Cortex-A55/A76/X1 and newer, i.e. phones from 2019 on): LDAPR for the TSO acquire loads,
 # inline LSE atomics. ARM_ARCH=armv8-a builds for older cores (Cortex-A53/A73), with outline atomics.
 ARM_ARCH ?= armv8.2-a+rcpc
-TARGET_FLAGS := -fPIC $(if $(filter arm64-v8a,$(ABI)),-march=$(ARM_ARCH) -mtune=cortex-a76 \
+# ELF TLS (Android 10+ loader): the default emulated TLS made every thread_local access a call to
+# __emutls_get_address + pthread_getspecific, several per guest import call (25 000 a frame on the render thread).
+TARGET_FLAGS := -fPIC -fno-emulated-tls $(if $(filter arm64-v8a,$(ABI)),-march=$(ARM_ARCH) -mtune=cortex-a76 \
                 $(if $(filter armv8-a,$(ARM_ARCH)),-moutline-atomics))
 RECOMP_OPT := -O2
 # arm64 is weakly ordered: guest memory accesses get x86-like ordering (runtime.h RECOMP_TSO); tso=0 to measure.
