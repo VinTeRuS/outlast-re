@@ -50,6 +50,17 @@ void Put(Lines& f, const std::string& section, const std::string& key, const std
     }
 }
 
+// Value of key in [section] as the engine merges the file: the last copy wins. Empty if absent.
+std::string Get(const Lines& f, const std::string& section, const std::string& key) {
+    std::string v;
+    bool in = false;
+    for (const auto& l : f) {
+        if (!l.empty() && l[0] == '[') in = l == "[" + section + "]";
+        else if (in && SameKey(l, key)) v = l.substr(key.size() + 1);
+    }
+    return v;
+}
+
 bool Read(const std::string& path, Lines* out) {
     std::ifstream in(path);
     if (!in) return false;
@@ -151,26 +162,24 @@ void ApplyUe3Config(int width, int height) {
 
     Lines f;
     const std::string sys = cfg + "/OLSystemSettings.ini";
-    // Builds of 2026-12-06 wrote DynamicShadows/LightEnvironmentShadows/DepthOfField/Bloom/FXAA = False into this file
-    // (and the game kept them): once, start again from the game's Base + Default values.
-    if (access((cfg + "/.ini_rev2").c_str(), F_OK) != 0) {
+    // Builds of 2026-12-06 and 2026-12-08 wrote effects off into this file (DOF, FXAA, distortion, lens flares, ...)
+    // and the game kept them: once, start again from the game's Base + Default values.
+    if (access((cfg + "/.ini_rev3").c_str(), F_OK) != 0) {
         rename(sys.c_str(), (sys + ".bak").c_str());
-        if (FILE* m = fopen((cfg + "/.ini_rev2").c_str(), "w")) fclose(m);
+        if (FILE* m = fopen((cfg + "/.ini_rev3").c_str(), "w")) fclose(m);
         Log("ue3 ini: settings file reset to the game's defaults (once)");
     }
-    if (!Read(sys, &f)) {
-        // First start: the engine would write this file from Base + Default; do the same so the first run is already
-        // on our values. Default's [Configuration] header is dropped.
-        Lines def;
-        const std::string game = g_game_dir ? g_game_dir : ".";
-        if (!Read(game + "/Engine/Config/BaseSystemSettings.ini", &f) ||
-            !Read(game + "/OLGame/Config/DefaultSystemSettings.ini", &def)) {
-            Log("ue3 ini: no base ini under %s, skipped", game.c_str());
-            return;
-        }
-        auto first = std::find(def.begin(), def.end(), "[SystemSettings]");
-        f.insert(f.end(), first, def.end());
+    // The game's own values (Base + Default, Default's [Configuration] header dropped): the first start's file, and
+    // what every effect a lower preset turns off goes back to above it.
+    Lines defaults, def;
+    const std::string game = g_game_dir ? g_game_dir : ".";
+    if (!Read(game + "/Engine/Config/BaseSystemSettings.ini", &defaults) ||
+        !Read(game + "/OLGame/Config/DefaultSystemSettings.ini", &def)) {
+        Log("ue3 ini: no base ini under %s, skipped", game.c_str());
+        return;
     }
+    defaults.insert(defaults.end(), std::find(def.begin(), def.end(), "[SystemSettings]"), def.end());
+    if (!Read(sys, &f)) f = defaults;  // first start: the engine would write this file from Base + Default
     Put(f, "SystemSettings", "ResX", std::to_string(width));
     Put(f, "SystemSettings", "ResY", std::to_string(height));
     Put(f, "SystemSettings", "Fullscreen", "False");
@@ -188,6 +197,16 @@ void ApplyUe3Config(int width, int height) {
         for (int i = 0; i < 5; ++i) Put(f, s, kPost[i], p.post[i] == '1' ? "True" : "False");
         // Below "high": each of these is one or more full-screen passes or a whole-scene shadow map, and on a phone
         // GPU a pass costs ~0.5-1 ms whatever the resolution (the GPU frame was ~60 passes, 30 ms at 960x540).
+        // Every other effect key a build ever changed gets the game's value first: the game keeps this file across
+        // starts, so a value a lower preset or an older build wrote would otherwise stay.
+        for (const char* k : {"Distortion", "FilteredDistortion", "LensFlares", "AllowRadialBlur",
+                              "bAllowWholeSceneDominantShadows", "SHSecondaryLighting", "DropParticleDistortion",
+                              "bAllowDownsampledTranslucency", "CompositeDynamicLights", "DepthOfField", "Bloom",
+                              "DynamicShadows", "LightEnvironmentShadows", "bEnableForegroundShadowsOnWorld",
+                              "MaxFilterBlurSampleCount"}) {
+            const std::string v = Get(defaults, "SystemSettings", k);  // not the bucket's: those are the low tiers
+            if (!v.empty()) Put(f, s, k, v);
+        }
         if (level < 2) {
             for (const char* k : {"Distortion", "FilteredDistortion", "LensFlares", "AllowRadialBlur",
                                   "bAllowWholeSceneDominantShadows", "SHSecondaryLighting"})
