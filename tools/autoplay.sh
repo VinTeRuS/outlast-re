@@ -51,6 +51,7 @@ while [ $(( $(date +%s) - t0 )) -lt "$TIMEOUT" ]; do
     case $last in
         *"autoplay: done"*) result=done; break ;;
         *"crash: signal"*) result=crash; break ;;
+        *"watchdog: no frame"*"(frame 0)"*) ;;  # first start after an install: shaders compile before frame 1
         *"watchdog: no frame"*) result=hang; sleep 3; break ;;
     esac
     if ! adb shell pidof $PKG >/dev/null; then result=exited; break; fi
