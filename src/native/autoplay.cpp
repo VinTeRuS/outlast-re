@@ -23,6 +23,8 @@
 
 #include "guest.h"
 
+extern "C" int __llvm_profile_write_file(void) __attribute__((weak));
+
 namespace native {
 void InjectKey(SDL_Scancode sc, bool down);
 void InjectMouseMove(int dx, int dy);
@@ -249,6 +251,8 @@ void RunAutoplay() {
     if (Busy(now)) return;
     if (a.next >= a.steps.size()) {
         a.done = true;
+        // PGO builds (-fprofile-instr-generate): the scenario's end writes the counters (LLVM_PROFILE_FILE).
+        if (__llvm_profile_write_file) Log("autoplay: pgo profile written (%d)", __llvm_profile_write_file());
         Log("autoplay: done");
         return;
     }
