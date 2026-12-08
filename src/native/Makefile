@@ -7,7 +7,7 @@ PLATFORM ?= linux
 # Generated at the exe's own base: third_party/x86recomp/tools/recomp.py --functions all --split 400 --out build/recomp/all
 RECOMP_DIR ?= ../../build/recomp/all
 RUNTIME := ../../third_party/x86recomp/runtime
-DXVK ?= $(HOME)/outlast-re-data/deps/dxvk
+DXVK ?= $(HOME)/mafia2-re-data/android-deps-src/dxvk-dxpresent
 # Guest memory: a 4 GiB window at 64 GiB (guest.h kGuestBase), clear of the low 4 GiB that Android's Java heap and
 # Qualcomm's GPU driver use.
 NANTRIP ?= 0
@@ -24,7 +24,7 @@ CXXFLAGS = -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter $(COMMON_FLAGS)
 ifeq ($(PLATFORM),android)
 ABI ?= arm64-v8a
 NDK ?= $(HOME)/Android/Sdk/ndk/28.2.13676358
-DEPS ?= $(HOME)/outlast-re-data/android-deps/$(ABI)
+DEPS ?= $(HOME)/spore-re-data/android-deps/$(ABI)
 TRIPLE := $(if $(filter x86_64,$(ABI)),x86_64,aarch64)-linux-android26
 TOOLCHAIN := $(NDK)/toolchains/llvm/prebuilt/linux-x86_64/bin
 CXX := $(TOOLCHAIN)/$(TRIPLE)-clang++
@@ -64,7 +64,7 @@ CXX ?= g++
 CC ?= gcc
 OUT ?= ../../build/native
 # DXVK native (D3D9 on Vulkan) for the desktop build.
-DXVK_LIB ?= $(DXVK)/build-native/src/d3d9
+DXVK_LIB ?= $(HOME)/mafia2-re-data/android-deps-src/build/dxvk-fsr-native/src/d3d9
 FFMPEG_CFLAGS := $(shell pkg-config --cflags libavformat libavcodec libavutil 2>/dev/null)
 FFMPEG_LIBS := $(shell pkg-config --libs libavformat libavcodec libavutil 2>/dev/null)
 TARGET_FLAGS := $(if $(FFMPEG_LIBS),-DOUTLASTRE_FFMPEG $(FFMPEG_CFLAGS))

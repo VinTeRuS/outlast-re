@@ -135,7 +135,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // ---- settings ----
     private final SharedPreferences prefs;
     private float opacity, scale;
-    private boolean vibrate, showFps, hideWithPad, autoRun, invertY;
+    private boolean vibrate, showFps, hideWithPad, autoRun, invertY, stickFixed;
     // the situation, from the game: a movie plays, the player is on foot
     private boolean stateKnown, lastPlayer, movie;
     private float camGain;
@@ -194,14 +194,16 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Рендер", "dxvk_version", new String[] {"Авто", "Для старых GPU (1.10)", "Для старых GPU (1.9)", "Стандартный"}, new int[] {0, 110, 19, 2}, true),
         // not stored: shows and changes the user's driver file (GameActivity.customDriver / pickDriver)
         new Setting("GPU-драйвер", "gpu_driver", new String[] {"Встроенный", "Свой"}, new int[] {0, 1}, false),
+        // fixed: the stick stays where the layout puts it and is taken by a touch on or near it
+        new Setting("Стик", "ui_stick_fixed", new String[] {"Плавающий", "Фиксированный"}, new int[] {0, 1}, false),
     };
-    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 0, 1, 0, 0, 0, 0, 0};  // -1: from the phone's language
-    private static final int LANG = 13, GYRO = 15, LABELS = 16, MOUSE_CAPTURE = 19, GPU_DRIVER = 21;
+    private static final int[] DEFAULTS = {0, 2, 0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0, -1, 1, 0, 1, 0, 0, 0, 0, 0, 0};  // -1: from the phone's language
+    private static final int LANG = 13, GYRO = 15, LABELS = 16, MOUSE_CAPTURE = 19, GPU_DRIVER = 21, STICK_FIXED = 22;
     // The panel's tabs and the settings (indices above) each shows, in order.
     private static final String[] TAB_NAMES = {"Графика", "Управление", "Интерфейс", "Система"};
     private static final int[][] TABS = {
         {12, 0, 1, 18, 17, 2, 3},
-        {15, 10, 11, 9, 6, 19},
+        {15, 10, 11, 22, 9, 6, 19},
         {13, 14, 4, 5, 16, 7, 8},
         {21, 20},
     };
@@ -270,7 +272,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             "Низкие", "Low", "Лимит FPS", "FPS limit", "Нет", "None", "Экономия батареи", "Battery saver",
             "Выкл", "Off", "Вкл", "On", "Прозрачность", "Opacity", "Размер кнопок", "Button size",
             "Вибрация", "Vibration", "Показывать FPS", "Show FPS", "Скрывать с геймпадом", "Hide with a gamepad",
-            "Бег от края стика", "Run at the stick's edge", "Скорость камеры", "Camera speed",
+            "Бег от края стика", "Run at the stick's edge", "Стик", "Stick", "Плавающий", "Floating", "Фиксированный", "Fixed", "Скорость камеры", "Camera speed",
             "Инверсия Y", "Invert Y", "Графика игры", "Game graphics", "Низкая", "Low", "Средняя", "Medium",
             "Высокая", "High", "Язык", "Language", "Гироскоп", "Gyro aim", "Подписи кнопок", "Button labels", "Захват мыши", "Mouse capture", "Экран", "Screen", "Растянуть", "Stretch", "Анизотропия", "Anisotropy", "Как в игре", "As in the game", "Авто", "Auto", "Высокая", "High", "Всегда", "Always", "Озвучка", "Voice", "Язык игры", "Game language", "Русская", "Russian", "Английская", "English",
             "НАСТРОЙКИ", "SETTINGS", "РАСКЛАДКА", "LAYOUT", "ЗАКРЫТЬ", "CLOSE", "ПЕРЕЗАПУСК", "RESTART",
@@ -448,6 +450,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         autoRun = settings[9].value() != 0;
         camGain = settings[10].value() / 100f;
         invertY = settings[11].value() != 0;
+        stickFixed = settings[STICK_FIXED].value() != 0;
         english = settings[LANG].value() == 1;
         gyroMode = settings[GYRO].value();
         showLabels = settings[LABELS].value() == 1;
@@ -870,11 +873,14 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                     press(hit, id);
                 } else if (context() == MOVIE) {
                     // a missed Skip: nothing
-                } else if (gameMode && !controlsHidden() && stickPointer < 0 && x < getWidth() * 0.4f
-                        && y > getHeight() * 0.35f) {
+                } else if (gameMode && !controlsHidden() && stickPointer < 0 && (stickFixed
+                        ? Math.hypot(x - stickHomeX, y - stickHomeY) < stickR * 1.8f
+                        : x < getWidth() * 0.4f && y > getHeight() * 0.35f)) {
                     stickPointer = id;
-                    stickX = x;  // the stick centres where the thumb lands
-                    stickY = y;
+                    if (!stickFixed) {  // a floating stick centres where the thumb lands
+                        stickX = x;
+                        stickY = y;
+                    }
                     updateStick(x, y);
                 } else if (lookPointer < 0) {
                     lookPointer = id;
