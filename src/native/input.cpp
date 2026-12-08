@@ -19,6 +19,7 @@ namespace native {
 bool PresentRect(int* x, int* y, int* w, int* h);  // user32.cpp
 
 void ClientSize(int* w, int* h);  // user32.cpp
+void WindowBufferSize(int* w, int* h);  // user32.cpp
 void PostWindowMessage(uint32_t msg, uint32_t wparam, uint32_t lparam);  // user32.cpp: to the main window
 
 namespace {
@@ -108,6 +109,14 @@ uint32_t PackPoint(SDL_Window* w, int x, int y) {
     int ww = 1, wh = 1, cw, ch;
     SDL_GetWindowSize(w, &ww, &wh);
     ClientSize(&cw, &ch);
+    int bw = 0, bh = 0;  // the window's buffers can be smaller than the window (hw_scale, main.cpp)
+    WindowBufferSize(&bw, &bh);
+    if (bw > 0 && bh > 0 && ww > 0 && wh > 0 && (bw != ww || bh != wh)) {
+        x = x * bw / ww;
+        y = y * bh / wh;
+        ww = bw;
+        wh = bh;
+    }
     int px = 0, py = 0, pw = ww, ph = wh;
     if (PresentRect(&px, &py, &pw, &ph) && pw > 0 && ph > 0) {  // the frame sits in the middle of the window
         x = std::min(std::max(x - px, 0), pw - 1);

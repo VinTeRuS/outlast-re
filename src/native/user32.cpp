@@ -666,6 +666,11 @@ void ChosenSize(int* w, int* h) {
     *h = g_chosen_h;
 }
 
+void WindowBufferSize(int* w, int* h) {
+    *w = g_window_w;
+    *h = g_window_h;
+}
+
 void ClientSize(int* w, int* h) {
     *w = g_width;
     *h = g_height;

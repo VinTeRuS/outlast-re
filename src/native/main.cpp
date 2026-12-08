@@ -3,7 +3,11 @@
 // point (the MSVC CRT startup, which calls WinMain). From there the game drives itself: it creates its window,
 // runs its message loop (user32.cpp turns SDL events into window messages) and ends through ExitProcess.
 #include <SDL2/SDL.h>
-#include <SDL2/SDL_main.h>  // Android: main() becomes SDL_main, called by SDLActivity
+#include <SDL2/SDL_main.h>
+#ifdef __ANDROID__
+#include <SDL2/SDL_syswm.h>  // not on the desktop: X11's headers clash with the runtime's names
+#include <android/native_window.h>
+#endif  // Android: main() becomes SDL_main, called by SDLActivity
 #include <dirent.h>
 #include <dlfcn.h>
 #include <sched.h>
@@ -213,6 +217,7 @@ void Fatal(const char* fmt, ...) {
 
 uint32_t HostWindow();  // user32.cpp
 void InitClientSize(int window_w, int window_h);
+void ClientSize(int* w, int* h);  // user32.cpp
 void StartDebugConsole();
 void StartWatchdog(std::atomic<uint64_t>* frames);  // watchdog.cpp
 extern std::atomic<uint64_t> g_frames;  // d3d9.cpp
@@ -291,8 +296,27 @@ namespace native { void PerfHintAddThread(int tid); }  // perf_hint.cpp
 // dxvk-submit/dxvk-queue submit and present. On a small core they starve the GPU between passes (passes of 0-6
 // draws that take 0.5-6 ms on the GPU's clock). Called from Present every 2 s until all four are found: each goes on
 // the fast cores and into the performance hint session. Setting dxvk_big_cores (Android default 1).
+#ifdef __ANDROID__
+// hw_scale (main): the buffer size given to the window. A new surface (the app was paused and resumed) starts at the
+// screen size again, so it is set again when the size differs.
+static void* g_hw_window = nullptr;
+static int g_hw_w = 0, g_hw_h = 0;
+static void KeepHwScale() {
+    static unsigned calls = 0;
+    if (!g_hw_window || ++calls % 30) return;
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(native::g_sdl_window, &info) || !info.info.android.window) return;
+    ANativeWindow* w = info.info.android.window;
+    if (ANativeWindow_getWidth(w) != g_hw_w || ANativeWindow_getHeight(w) != g_hw_h) {
+        int r = ANativeWindow_setBuffersGeometry(w, g_hw_w, g_hw_h, 0);
+        native::Log("window buffers set again to %dx%d%s", g_hw_w, g_hw_h, r == 0 ? "" : " (failed)");
+    }
+}
+#endif
 void PinDxvkThreads() {
 #ifdef __ANDROID__
+    KeepHwScale();
     // Called on the UE3 render thread, which bounds the frame (the GPU waits for it): only the biggest cores (X1 on
     // Pixel 6, about twice an A76 per clock) for it. Setting render_top_cores (Android default 1).
     static bool render_pinned = false;
@@ -535,6 +559,30 @@ int main(int argc, char** argv) {
     }
 #endif
     InitClientSize(window_w, window_h);
+#ifdef __ANDROID__
+    // Below the screen size the window's buffers take the render size (screen aspect, or 16:9 for Растянуть) and the
+    // display hardware scales them to the screen: the GPU no longer runs a full-screen scaling pass every frame
+    // (FSR / Catmull-Rom to 2400x1080 cost it 6+ ms on a Mali). The game is told the buffer size, so the swap chain,
+    // the client area and the surface all agree. Setting hw_scale (Android default 1).
+    if (SettingInt("hw_scale", 1)) {
+        int rw, rh;
+        ClientSize(&rw, &rh);
+        const bool fill = SettingInt("screen_fill", 0) != 0;
+        int bh = rh, bw = fill ? rw : (rh * window_w / window_h + 1) & ~1;
+        SDL_SysWMinfo info;
+        SDL_VERSION(&info.version);
+        if (bh < window_h && SDL_GetWindowWMInfo(g_sdl_window, &info) && info.info.android.window) {
+            int r = ANativeWindow_setBuffersGeometry(info.info.android.window, bw, bh, 0);
+            Log("window buffers %dx%d, scaled to the %dx%d screen by the display%s", bw, bh, window_w, window_h, r == 0 ? "" : " (failed)");
+            if (r == 0) {
+                g_hw_window = info.info.android.window;
+                g_hw_w = bw;
+                g_hw_h = bh;
+                InitClientSize(bw, bh);
+            }
+        }
+    }
+#endif
     StartDebugConsole();
 
     std::string exe = std::string(g_game_dir) + "/Binaries/Win32/OLGame.exe";
