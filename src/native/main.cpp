@@ -508,6 +508,9 @@ int main(int argc, char** argv) {
     setenv("DXVK_WSI_DRIVER", "SDL2", 0);  // DXVK native: the HWNDs we pass are SDL windows
     SelectVulkanDriver();
     if (SettingInt("present_stats", 0)) setenv("DXVK_PRESENT_STATS", "1", 0);
+    // Mali/Adreno tilers: a depth buffer no pass ever loads back is not written out to memory after each pass
+    // (DXVK fork dxvk_context.cpp, learns per image). Setting tiler (default 1).
+    if (SettingInt("tiler", 1)) setenv("DXVK_TILER", "1", 0);
     if (std::string hud = Setting("dxvk_hud", ""); !hud.empty()) setenv("DXVK_HUD", hud.c_str(), 1);
     // d3d9.freeManagedCopies (the fork's Android default) drops a managed texture's CPU copy after upload, so every
     // later LockRect reads the image back and waits for the GPU to finish the frame: Outlast locks managed textures
