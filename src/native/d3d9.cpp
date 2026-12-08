@@ -1287,10 +1287,13 @@ void MaybeScreenshot(IDirect3DDevice9* dev) {
 // just drops the frame.
 std::mutex g_present_mutex;
 bool g_surface_gone = false;  // under g_present_mutex
+static uint64_t g_present_mutex_ns = 0;  // render thread only: time waiting for g_present_mutex
 
 template <typename F>
 HRESULT GuardedPresent(F present) {
+    const auto t0 = std::chrono::steady_clock::now();
     std::unique_lock<std::mutex> lock(g_present_mutex);
+    g_present_mutex_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     if (g_surface_gone) {
         lock.unlock();
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -1641,8 +1644,10 @@ M(IDirect3DDevice9, Present) {
                 (proc_s - last_proc) * 1000.0 / frames, (proc_s - last_proc) / secs);
             {
                 const double n = frames;
-                Log("perf: render frame %.1f ms = present wait %.1f + locks %.1f + other %.1f", w_ms / n, w_pr / n, w_lk / n,
-                    (w_ms - w_pr - w_lk) / n);
+                static uint64_t l_mx = 0;
+                Log("perf: render frame %.1f ms = present wait %.1f (present mutex %.1f) + locks %.1f + other %.1f", w_ms / n, w_pr / n,
+                    double(g_present_mutex_ns - l_mx) / 1e6 / n, w_lk / n, (w_ms - w_pr - w_lk) / n);
+                l_mx = g_present_mutex_ns;
                 w_pr = w_lk = w_ms = 0;
             }
             Log("perf: DXT decode %llu levels, %llu Mpx, %llu ms; host LockRect of adapted levels %llu ms, host UnlockRect %llu ms",

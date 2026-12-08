@@ -296,27 +296,8 @@ namespace native { void PerfHintAddThread(int tid); }  // perf_hint.cpp
 // dxvk-submit/dxvk-queue submit and present. On a small core they starve the GPU between passes (passes of 0-6
 // draws that take 0.5-6 ms on the GPU's clock). Called from Present every 2 s until all four are found: each goes on
 // the fast cores and into the performance hint session. Setting dxvk_big_cores (Android default 1).
-#ifdef __ANDROID__
-// hw_scale (main): the buffer size given to the window. A new surface (the app was paused and resumed) starts at the
-// screen size again, so it is set again when the size differs.
-static void* g_hw_window = nullptr;
-static int g_hw_w = 0, g_hw_h = 0;
-static void KeepHwScale() {
-    static unsigned calls = 0;
-    if (!g_hw_window || ++calls % 30) return;
-    SDL_SysWMinfo info;
-    SDL_VERSION(&info.version);
-    if (!SDL_GetWindowWMInfo(native::g_sdl_window, &info) || !info.info.android.window) return;
-    ANativeWindow* w = info.info.android.window;
-    if (ANativeWindow_getWidth(w) != g_hw_w || ANativeWindow_getHeight(w) != g_hw_h) {
-        int r = ANativeWindow_setBuffersGeometry(w, g_hw_w, g_hw_h, 0);
-        native::Log("window buffers set again to %dx%d%s", g_hw_w, g_hw_h, r == 0 ? "" : " (failed)");
-    }
-}
-#endif
 void PinDxvkThreads() {
 #ifdef __ANDROID__
-    KeepHwScale();
     // Called on the UE3 render thread, which bounds the frame (the GPU waits for it): only the biggest cores (X1 on
     // Pixel 6, about twice an A76 per clock) for it. Setting render_top_cores (Android default 1).
     static bool render_pinned = false;
@@ -524,6 +505,8 @@ int main(int argc, char** argv) {
     setenv("DXVK_CONFIG", dc.c_str(), 0);
     // upscale = 1: the fork's FSR 1 (EASU + RCAS) scales the render size to the swap chain
     if (SettingInt("upscale", 1)) setenv("DXVK_FSR", "1", 0);  // only acts when the render size is below the screen
+    // Mali: fragment shaders at half precision (RelaxedPrecision), so the GPU runs twice the math per cycle
+    if (SettingInt("mali_fp16", 1)) setenv("DXVK_MALI_FP16", "1", 0);
 #ifdef __ANDROID__
     // The fork's Catmull-Rom upscale to the screen took ~3-5 ms of a 300 MHz Mali every frame (14 taps a screen pixel);
     // present_filter = 1 is one bilinear tap, 0 (default) the sharp upscale as before.
@@ -575,9 +558,6 @@ int main(int argc, char** argv) {
             int r = ANativeWindow_setBuffersGeometry(info.info.android.window, bw, bh, 0);
             Log("window buffers %dx%d, scaled to the %dx%d screen by the display%s", bw, bh, window_w, window_h, r == 0 ? "" : " (failed)");
             if (r == 0) {
-                g_hw_window = info.info.android.window;
-                g_hw_w = bw;
-                g_hw_h = bh;
                 InitClientSize(bw, bh);
             }
         }
