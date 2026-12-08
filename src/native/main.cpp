@@ -292,6 +292,19 @@ void PinToBigCores() {
 }
 
 namespace native { void PerfHintAddThread(int tid); }  // perf_hint.cpp
+#ifdef __ANDROID__
+static int g_buffer_w, g_buffer_h;  // hw_scale window buffer size, 0 = off
+// A surface made after the app comes back from the background starts at the screen size: give it the buffer size
+// again, or the swap chain (told DXVK_WINDOW_SIZE) no longer matches it. GameSurface.surfaceChanged, after SDL's.
+namespace native {
+void ReapplyBufferGeometry() {
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (g_buffer_w && native::g_sdl_window && SDL_GetWindowWMInfo(native::g_sdl_window, &info) && info.info.android.window)
+        ANativeWindow_setBuffersGeometry(info.info.android.window, g_buffer_w, g_buffer_h, 0);
+}
+}  // namespace native
+#endif
 // DXVK's own threads feed the GPU: dxvk-cs records every D3D call the render thread makes into Vulkan commands,
 // dxvk-submit/dxvk-queue submit and present. On a small core they starve the GPU between passes (passes of 0-6
 // draws that take 0.5-6 ms on the GPU's clock). Called from Present every 2 s until all four are found: each goes on
@@ -558,6 +571,7 @@ int main(int argc, char** argv) {
             int r = ANativeWindow_setBuffersGeometry(info.info.android.window, bw, bh, 0);
             Log("window buffers %dx%d, scaled to the %dx%d screen by the display%s", bw, bh, window_w, window_h, r == 0 ? "" : " (failed)");
             if (r == 0) {
+                g_buffer_w = bw, g_buffer_h = bh;
                 InitClientSize(bw, bh);
                 setenv("DXVK_WINDOW_SIZE", (std::to_string(bw) + "x" + std::to_string(bh)).c_str(), 1);  // wsi_window_sdl2.cpp
             }

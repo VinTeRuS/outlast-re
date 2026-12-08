@@ -1335,7 +1335,9 @@ extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_GameSurface_nativeSurf
     std::lock_guard<std::mutex> lock(g_present_mutex);
     g_surface_gone = true;
 }
+void ReapplyBufferGeometry();  // main.cpp
 extern "C" JNIEXPORT void JNICALL Java_com_outlastre_game_GameSurface_nativeSurfaceReady(JNIEnv*, jclass) {
+    ReapplyBufferGeometry();
     std::lock_guard<std::mutex> lock(g_present_mutex);
     g_surface_gone = false;
 }
