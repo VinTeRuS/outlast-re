@@ -505,8 +505,8 @@ int main(int argc, char** argv) {
     setenv("DXVK_CONFIG", dc.c_str(), 0);
     // upscale = 1: the fork's FSR 1 (EASU + RCAS) scales the render size to the swap chain
     if (SettingInt("upscale", 1)) setenv("DXVK_FSR", "1", 0);  // only acts when the render size is below the screen
-    // Mali: fragment shaders at half precision (RelaxedPrecision), so the GPU runs twice the math per cycle
-    if (SettingInt("mali_fp16", 1)) setenv("DXVK_MALI_FP16", "1", 0);
+    // mali_fp16 = 1: fragment shaders at half precision. Off: on the Pixel 6 (Mali-G78) it was slower (18 vs 25-28 fps)
+    if (SettingInt("mali_fp16", 0)) setenv("DXVK_MALI_FP16", "1", 0);
 #ifdef __ANDROID__
     // The fork's Catmull-Rom upscale to the screen took ~3-5 ms of a 300 MHz Mali every frame (14 taps a screen pixel);
     // present_filter = 1 is one bilinear tap, 0 (default) the sharp upscale as before.
