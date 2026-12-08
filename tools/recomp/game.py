@@ -14,7 +14,8 @@ INLINE_HELPERS = {0x01435000: "allmul", 0x014351b0: "chkstk16", 0x014351c6: "chk
                   0x014353f0: "allshl", 0x01435500: "aullshr"}
 INLINE_IMPORTS = {}
 NATIVE_ALWAYS = True
-NATIVE_OVERRIDES = {0x011176b0, 0x01116f60, 0x010fa3c0, 0x011035c0}  # FMOD reverb DSP: src/native/hot_dsp.h
+NATIVE_OVERRIDES = {0x011176b0, 0x01116f60, 0x010fa3c0, 0x011035c0,  # FMOD reverb DSP: src/native/hot_dsp.h
+                    0x01123b20}  # lzo1x_decompress_safe: src/native/hot_lzo.cpp
 TRACE_HOOKS = True
 PRE_HOOKS = {0xff2550: "Hook_ApplySystemSettings"}  # Outlast video settings apply: our render size (game_imports.cpp)
 GATE_HOOKS = {}

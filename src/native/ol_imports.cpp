@@ -431,27 +431,28 @@ void sh_CommandLineToArgvW(Ctx* c) {  // Windows quoting rules: 2n backslashes b
 }
 
 // ---- d3dx9_43 ----
-void d_D3DXMatrixInverse(Ctx* c) {  // (out, float* determinant, in): cofactor expansion, row-major
-    float m[16], r[16];
-    for (int i = 0; i < 16; ++i) m[i] = RF32(Arg(c, 2) + 4 * uint32_t(i));
-    auto det3 = [&](int r0, int r1, int r2, int c0, int c1, int c2) {
-        return m[4 * r0 + c0] * (m[4 * r1 + c1] * m[4 * r2 + c2] - m[4 * r1 + c2] * m[4 * r2 + c1]) -
-               m[4 * r0 + c1] * (m[4 * r1 + c0] * m[4 * r2 + c2] - m[4 * r1 + c2] * m[4 * r2 + c0]) +
-               m[4 * r0 + c2] * (m[4 * r1 + c0] * m[4 * r2 + c1] - m[4 * r1 + c1] * m[4 * r2 + c0]);
-    };
-    float cof[16];
-    for (int i = 0; i < 4; ++i)
-        for (int j = 0; j < 4; ++j) {
-            int rr[3], cc[3], a = 0, b = 0;
-            for (int k = 0; k < 4; ++k) { if (k != i) rr[a++] = k; if (k != j) cc[b++] = k; }
-            cof[4 * i + j] = ((i + j) & 1 ? -1.f : 1.f) * det3(rr[0], rr[1], rr[2], cc[0], cc[1], cc[2]);
-        }
-    float det = m[0] * cof[0] + m[1] * cof[1] + m[2] * cof[2] + m[3] * cof[3];
+void d_D3DXMatrixInverse(Ctx* c) {  // (out, float* determinant, in): Laplace expansion by 2x2 minors, row-major
+    // UE3 calls this thousands of times a frame on the render thread: 12 2x2 determinants and one division.
+    float m[16];
+    memcpy(m, Ptr<float>(Arg(c, 2)), sizeof m);
+    const float s0 = m[0] * m[5] - m[1] * m[4], s1 = m[0] * m[6] - m[2] * m[4], s2 = m[0] * m[7] - m[3] * m[4];
+    const float s3 = m[1] * m[6] - m[2] * m[5], s4 = m[1] * m[7] - m[3] * m[5], s5 = m[2] * m[7] - m[3] * m[6];
+    const float c5 = m[10] * m[15] - m[11] * m[14], c4 = m[9] * m[15] - m[11] * m[13], c3 = m[9] * m[14] - m[10] * m[13];
+    const float c2 = m[8] * m[15] - m[11] * m[12], c1 = m[8] * m[14] - m[10] * m[12], c0 = m[8] * m[13] - m[9] * m[12];
+    const float det = s0 * c5 - s1 * c4 + s2 * c3 + s3 * c2 - s4 * c1 + s5 * c0;
     if (Arg(c, 1)) WF32(Arg(c, 1), det);
     if (det == 0.f) { Return(c, 0, 3); return; }
-    for (int i = 0; i < 4; ++i)
-        for (int j = 0; j < 4; ++j) r[4 * i + j] = cof[4 * j + i] / det;
-    for (int i = 0; i < 16; ++i) WF32(Arg(c, 0) + 4 * uint32_t(i), r[i]);
+    const float k = 1.f / det;
+    const float r[16] = {
+        (m[5] * c5 - m[6] * c4 + m[7] * c3) * k,  (-m[1] * c5 + m[2] * c4 - m[3] * c3) * k,
+        (m[13] * s5 - m[14] * s4 + m[15] * s3) * k, (-m[9] * s5 + m[10] * s4 - m[11] * s3) * k,
+        (-m[4] * c5 + m[6] * c2 - m[7] * c1) * k, (m[0] * c5 - m[2] * c2 + m[3] * c1) * k,
+        (-m[12] * s5 + m[14] * s2 - m[15] * s1) * k, (m[8] * s5 - m[10] * s2 + m[11] * s1) * k,
+        (m[4] * c4 - m[5] * c2 + m[7] * c0) * k,  (-m[0] * c4 + m[1] * c2 - m[3] * c0) * k,
+        (m[12] * s4 - m[13] * s2 + m[15] * s0) * k, (-m[8] * s4 + m[9] * s2 - m[11] * s0) * k,
+        (-m[4] * c3 + m[5] * c1 - m[6] * c0) * k, (m[0] * c3 - m[1] * c1 + m[2] * c0) * k,
+        (-m[12] * s3 + m[13] * s1 - m[14] * s0) * k, (m[8] * s3 - m[9] * s1 + m[10] * s0) * k};
+    memcpy(Ptr<float>(Arg(c, 0)), r, sizeof r);
     Return(c, Arg(c, 0), 3);
 }
 

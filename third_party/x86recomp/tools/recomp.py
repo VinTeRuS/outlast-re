@@ -2410,11 +2410,15 @@ def main():
             print(f"skip {va:#x}: not a function start", file=sys.stderr)
             continue
         orig = va - BASE + ORIG_BASE
-        if NATIVE and orig in NATIVE_OVERRIDES:
-            funcs.append((va, f"void Native_{orig:08x}(Ctx* c);\nvoid f_{va:08x}(Ctx* c) {{ Native_{orig:08x}(c); }}"))
-            continue
         fc = FunctionCompiler(md, pe, va, sizes[va], compiled)
-        funcs.append((va, fc.compile()))
+        body = fc.compile()
+        if NATIVE and orig in NATIVE_OVERRIDES:
+            # The recompiled body stays as fr_<va>: the native version's shadow difftest runs it on the same input.
+            head = f"void f_{va:08x}(Ctx* c) {{"
+            assert head in body, f"{va:#x}: no function head to rename"
+            body = body.replace(head, f"void fr_{va:08x}(Ctx* c) {{", 1)
+            body += f"\nvoid Native_{orig:08x}(Ctx* c);\nvoid f_{va:08x}(Ctx* c) {{ Native_{orig:08x}(c); }}"
+        funcs.append((va, body))
         for t in sorted(fc.unknown_targets):
             if text_lo <= t < text_hi and t not in compiled:
                 import bisect
