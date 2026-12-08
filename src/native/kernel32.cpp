@@ -794,7 +794,20 @@ K(RaiseException) {
         Return(c, 0, 4);
         return;
     }
-    if (DispatchSeh(c, code)) return;
+    {   // how often the game throws, and what dispatching costs (each one walks the guest's handler chain)
+        static std::atomic<uint64_t> n{0}, ns{0};
+        static std::atomic<int64_t> last{0};
+        const auto t0 = std::chrono::steady_clock::now();
+        ++n;  // counted first: a caught C++ exception continues in its catch block and does not come back here
+        const int64_t now_s = std::chrono::duration_cast<std::chrono::seconds>(t0.time_since_epoch()).count();
+        int64_t prev = last.load();
+        if (now_s - prev >= 10 && last.compare_exchange_strong(prev, now_s))
+            Log("perf: %llu exceptions raised in 10 s (last %08x), %.1f ms in handlers that returned", (unsigned long long)n.exchange(0),
+                code, double(ns.exchange(0)) / 1e6);
+        const bool done = DispatchSeh(c, code);
+        ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        if (done) return;
+    }
     if (code == 0xe06d7363u) {  // MSVC C++ throw: UE3 throws after appErrorf, whose text is still on this stack
         LogCxxThrow(c);
 #ifndef __ANDROID__

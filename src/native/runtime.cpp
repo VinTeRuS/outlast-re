@@ -10,6 +10,7 @@
 #include <mutex>
 
 #include <unistd.h>
+#include <chrono>
 #include <sys/syscall.h>
 #include "guest.h"
 
@@ -372,6 +373,16 @@ thread_local std::unordered_map<uint32_t, EhSlot> tl_eh;  // entries of dead fra
 }  // namespace
 
 extern "C" jmp_buf* RecompEhPrepare(Ctx* ctx, uint32_t node) {
+    {   // how often try blocks are entered (each costs a map lookup and a setjmp)
+        static thread_local uint64_t n = 0;
+        static thread_local std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+        if ((++n & ((1u << 20) - 1)) == 0) {
+            const auto now = std::chrono::steady_clock::now();
+            native::Log("perf: thread %d entered %u try blocks in %.1f s", int(gettid()), 1u << 20,
+                        std::chrono::duration<double>(now - since).count());
+            since = now;
+        }
+    }
     EhSlot& s = tl_eh[node];
     s.guest_ctx = ctx;
     s.host_ctx = tl_ctx;

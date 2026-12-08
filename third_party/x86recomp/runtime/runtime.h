@@ -428,6 +428,12 @@ RECOMP_FLAG_FUNCS(L, RFlags)
  * The guest jmp_buf is never written: the generated code calls the host setjmp in the recompiled function's own
  * frame on a slot keyed by the guest buffer address, and longjmp unwinds the host C frames back to it. */
 #include <setjmp.h>
+/* bionic's setjmp saves the signal mask, a system call on every EH-frame entry; nothing here changes the mask, so the
+ * mask-less pair does (glibc's setjmp already is _setjmp). */
+#undef setjmp
+#undef longjmp
+#define setjmp(b) _setjmp(b)
+#define longjmp(b, v) _longjmp(b, v)
 
 typedef struct RecompJmpSlot {
     uint32_t guest_buf;
