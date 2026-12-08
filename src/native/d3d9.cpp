@@ -2129,6 +2129,8 @@ struct RtStat { uint64_t draws = 0, prims = 0, sets = 0; };
 std::map<std::string, RtStat> g_rt_stats;
 std::string g_rt_key = "backbuffer";
 uint32_t g_cur_ps = 0, g_cur_vs = 0;
+std::unordered_set<uint32_t> g_ps_kill;  // pixel shaders with texkill
+bool g_fs_pending = false;  // colour target 0 changed, no draw into it yet
 std::set<uint32_t> g_skip_ps;
 std::map<uint32_t, RtStat> g_ps_stats, g_vs_stats;  // the depth pass, by shader
 std::vector<uint32_t> g_skip_handles;  // skip_ps
@@ -2219,6 +2221,15 @@ void ShaderCreated(bool pixel, uint32_t handle, uint32_t code) {
         if (t == 0x0000ffffu) { ++n; break; }
     }
     g_shader_hash[handle] = h;
+    g_ps_kill.erase(handle);
+    if (pixel) {  // texkill (opcode 0x41) leaves pixels unwritten: such a shader never fully overwrites its target
+        for (uint32_t k = 1; k < n;) {
+            uint32_t t = R32(code + k * 4);
+            if ((t & 0xffff) == 0xfffe) { k += 1 + ((t >> 16) & 0x7fff); continue; }
+            if ((t & 0xffff) == 0x41) { g_ps_kill.insert(handle); break; }
+            k += 1 + ((t >> 24) & 0xf);
+        }
+    }
     ShaderCatalogue(pixel, h, code, n);
     // skip_ps = hex hashes (comma separated): pixel shaders whose draws are dropped in every pass (a shader found
     // to stall the GPU for seconds by the GPU profiler's per-draw drill-down)
@@ -2275,6 +2286,7 @@ uint32_t g_gpu_draws = 0;
 bool RtStatsOn() { static const bool on = SettingInt("rt_stats", 0) != 0; return on; }
 void RtTrack(uint32_t index, IDirect3DSurface9* s) {
     if (index != 0) return;
+    g_fs_pending = s != nullptr;
     D3DSURFACE_DESC d{};
     g_rt_desc = s && SUCCEEDED(s->GetDesc(&d)) ? d : D3DSURFACE_DESC{};
     RtClassify();
@@ -2309,6 +2321,44 @@ void DsTrack(IDirect3DSurface9* s) {
     D3DSURFACE_DESC d{};
     g_ds_desc = s && SUCCEEDED(s->GetDesc(&d)) ? d : D3DSURFACE_DESC{};
     RtClassify();
+}
+// A pass that starts with an opaque full-screen draw (post effects) overwrites every pixel of its target, but DXVK
+// still begins the render pass with LOAD: on a tiler (Mali) that reads the whole old image from memory first. A Clear
+// just before that draw becomes the pass's load op CLEAR instead, which costs nothing. Setting fs_clear: 0 off, 2 clears
+// magenta (PC check: any magenta in a frame means the draw did not cover its target).
+void FsClear(IDirect3DDevice9* dev, uint32_t type, uint32_t prims) {
+    if (!g_fs_pending) return;
+    g_fs_pending = false;
+    static const int mode = SettingInt("fs_clear", 1);
+    if (!mode || !g_rt_desc.Width || g_rt_is_32 || prims > 2 || type < D3DPT_TRIANGLELIST || !g_cur_ps || g_ps_kill.count(g_cur_ps)) return;
+    DWORD v = 0;
+    auto rs = [&](D3DRENDERSTATETYPE st) { dev->GetRenderState(st, &v); return v; };
+    if (rs(D3DRS_ALPHABLENDENABLE) || rs(D3DRS_ALPHATESTENABLE) || rs(D3DRS_STENCILENABLE) || rs(D3DRS_SCISSORTESTENABLE) ||
+        (rs(D3DRS_COLORWRITEENABLE) & 0xf) != 0xf || (rs(D3DRS_ZENABLE) && rs(D3DRS_ZFUNC) != D3DCMP_ALWAYS))
+        return;
+    D3DVIEWPORT9 vp{};
+    if (FAILED(dev->GetViewport(&vp)) || vp.X || vp.Y || vp.Width != g_rt_desc.Width || vp.Height != g_rt_desc.Height) return;
+    // padded targets (322x182 = 1280/4+2): the quad leaves the border unwritten and blurs read it -> exact fractions only
+    static D3DSURFACE_DESC bb = [&] {
+        D3DSURFACE_DESC d{};
+        IDirect3DSurface9* s = nullptr;
+        if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &s)) && s) { s->GetDesc(&d); s->Release(); }
+        return d;
+    }();
+    if (!bb.Width || bb.Width % g_rt_desc.Width || bb.Height % g_rt_desc.Height || bb.Width / g_rt_desc.Width != bb.Height / g_rt_desc.Height) return;
+    for (DWORD i = 1; i < 4; ++i) {  // Clear would hit every bound target: only lone colour targets
+        IDirect3DSurface9* s = nullptr;
+        if (SUCCEEDED(dev->GetRenderTarget(i, &s)) && s) { s->Release(); return; }
+    }
+    dev->Clear(0, nullptr, D3DCLEAR_TARGET, mode == 2 ? 0xffff00ff : 0, 1.0f, 0);
+    static uint32_t count = 0;
+    static auto last = std::chrono::steady_clock::now();
+    ++count;
+    if (std::chrono::steady_clock::now() - last > std::chrono::seconds(10)) {
+        Log("fs_clear: %u full-screen passes started with CLEAR in 10 s", count);
+        count = 0;
+        last = std::chrono::steady_clock::now();
+    }
 }
 void GpuDrillDraw(uint32_t prims);
 bool RtSkip(uint32_t prims) {
