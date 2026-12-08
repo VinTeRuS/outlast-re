@@ -11,7 +11,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SDK=${ANDROID_HOME:-$HOME/Android/Sdk}
 BUILD_TOOLS=${BUILD_TOOLS:-$SDK/build-tools/36.0.0}
 PLATFORM_JAR=${PLATFORM_JAR:-$SDK/platforms/android-35/android.jar}
-DEPS_ROOT=${DEPS_ROOT:-$HOME/outlast-re-data/android-deps}
+DEPS_ROOT=${DEPS_ROOT:-$HOME/outlast-re-data/android-deps-fsr}  # DXVK fork (VinTeRuS/dxvk android) build
 TURNIP_ROOT=${TURNIP_ROOT:-$HOME/outlast-re-data/android-turnip}
 SDL_SRC=${SDL_SRC:-$HOME/proto-re-data/android-deps-src/SDL2}
 KEYSTORE=${KEYSTORE:-$HOME/.android/debug.keystore}
@@ -44,6 +44,8 @@ fi
 cp "$OUT/dex/classes.dex" "$OUT/pkg/"
 for abi in "${ABIS[@]}"; do
     mkdir -p "$OUT/pkg/lib/$abi"
+    # 0.1.8 shipped a stock DXVK by mistake: the swap chain was recreated (GPU idle wait) every frame -> refuse that
+    grep -q DXVK_WINDOW_SIZE "$DEPS_ROOT/$abi/lib/libdxvk_d3d9.so" || { echo "$DEPS_ROOT: libdxvk_d3d9.so is not the DXVK fork" >&2; exit 1; }
     cp "${LIBMAIN_DIR:-$ROOT/build/android/$abi}/libmain.so" "$DEPS_ROOT/$abi"/lib/lib{SDL2,dxvk_d3d9,FAudio}.so "$OUT/pkg/lib/$abi/"
     # DXVK 1.9.2 (android/build-dxvk19.sh) and 1.10.3 (android/build-dxvk110.sh) for GPUs with only Vulkan 1.1:
     # GameActivity.dxvkLibrary loads one of them instead of DXVK 2.x. DXVK19= leaves both out.
