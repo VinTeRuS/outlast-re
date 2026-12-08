@@ -62,7 +62,10 @@ public class GameActivity extends SDLActivity {
                 return "dxvk_d3d9";
             }
         }
-        boolean failed110 = ext != null && new java.io.File(ext, "dxvk110_failed").exists();
+        // Vulkan 1.1-only drivers (Mali r2x, e.g. Kirin 820E): DXVK 1.10 crashes in vkCreateGraphicsPipelines, so 1.9 first
+        boolean vk11only = !getPackageManager().hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x402000);
+        boolean failed110 = (ext != null && new java.io.File(ext, "dxvk110_failed").exists()) || (vk11only && !f110);
         boolean use110 = has110 && !f19 && (f110 || !failed110 || !has19);
         if (!use110 && !has19) return "dxvk_d3d9";
         try {
