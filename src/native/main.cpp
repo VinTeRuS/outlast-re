@@ -559,6 +559,7 @@ int main(int argc, char** argv) {
             Log("window buffers %dx%d, scaled to the %dx%d screen by the display%s", bw, bh, window_w, window_h, r == 0 ? "" : " (failed)");
             if (r == 0) {
                 InitClientSize(bw, bh);
+                setenv("DXVK_WINDOW_SIZE", (std::to_string(bw) + "x" + std::to_string(bh)).c_str(), 1);  // wsi_window_sdl2.cpp
             }
         }
     }
