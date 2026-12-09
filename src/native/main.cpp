@@ -508,9 +508,6 @@ int main(int argc, char** argv) {
     setenv("DXVK_WSI_DRIVER", "SDL2", 0);  // DXVK native: the HWNDs we pass are SDL windows
     SelectVulkanDriver();
     if (SettingInt("present_stats", 0)) setenv("DXVK_PRESENT_STATS", "1", 0);
-    // Mali/Adreno tilers: a depth buffer no pass ever loads back is not written out to memory after each pass
-    // (DXVK fork dxvk_context.cpp, learns per image). Setting tiler (default 1).
-    if (SettingInt("tiler", 1)) setenv("DXVK_TILER", "1", 0);
     if (std::string hud = Setting("dxvk_hud", ""); !hud.empty()) setenv("DXVK_HUD", hud.c_str(), 1);
     // d3d9.freeManagedCopies (the fork's Android default) drops a managed texture's CPU copy after upload, so every
     // later LockRect reads the image back and waits for the GPU to finish the frame: Outlast locks managed textures
@@ -521,8 +518,6 @@ int main(int argc, char** argv) {
     setenv("DXVK_CONFIG", dc.c_str(), 0);
     // upscale = 1: the fork's FSR 1 (EASU + RCAS) scales the render size to the swap chain
     if (SettingInt("upscale", 1)) setenv("DXVK_FSR", "1", 0);  // only acts when the render size is below the screen
-    // mali_fp16 = 1: fragment shaders at half precision. Off: on the Pixel 6 (Mali-G78) it was slower (18 vs 25-28 fps)
-    if (SettingInt("mali_fp16", 0)) setenv("DXVK_MALI_FP16", "1", 0);
 #ifdef __ANDROID__
     // The fork's Catmull-Rom upscale to the screen took ~3-5 ms of a 300 MHz Mali every frame (14 taps a screen pixel);
     // present_filter = 1 is one bilinear tap, 0 (default) the sharp upscale as before.
