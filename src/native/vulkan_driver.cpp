@@ -120,6 +120,8 @@ bool g_dxvk19_pending = false;
 void LogSystemDevice() {
     std::string device;
     uint32_t api = SystemDriverApi(device);
+    // main.cpp: less host memory for DXVK on Qualcomm's own driver, whatever route led to it
+    if (access("/dev/kgsl-3d0", F_OK) == 0) setenv("OUTLASTRE_QCOM_SYSTEM", "1", 1);
     if (DxvkLegacy()) {
         Log("vulkan: DXVK %s (Vulkan 1.1 build)", Dxvk110() ? "1.10.3" : "1.9.2");
         (Dxvk110() ? g_dxvk110_pending : g_dxvk19_pending) = true;
