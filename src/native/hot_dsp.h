@@ -689,4 +689,41 @@ static inline void HdChain(const float* cf, float* st, const uint8_t* obj, uint3
         st[0] = f3; st[1] = f2; st[2] = f1; st[3] = f5;
     }
 }
+
+// f_010c2360 (thiscall, stdcall args buf, n, idx): biquad, direct form I, in place. k = b0 b1 b2 a1 a2 (this+0x80),
+// s = state {x1, x2, y1, y2}.
+static inline void HdBiquad(const float* k, float* s, float* p, uint32_t n) {
+    float x1 = s[0], x2 = s[1], y1 = s[2], y2 = s[3];
+    for (uint32_t i = 0; i < n; ++i) {
+        const float x = p[i];
+        const float y = k[3] * y1 + (k[4] * y2 + (k[1] * x1 + (x * k[0] + k[2] * x2)));
+        x2 = x1; x1 = x; y2 = y1; y1 = y; p[i] = y;
+    }
+    s[0] = x1; s[1] = x2; s[2] = y1; s[3] = y2;
+}
+
+// f_010c28e0 (same args): the same filter four samples at a time with the 8 x 4 matrix at this+0 (rows m[0..7]); the
+// scalar one runs up to a 16-byte boundary of the guest address pva and over the last n % 4 samples.
+static inline void HdBiquadBlock(const float* obj, float* s, float* p, uint32_t pva, uint32_t n) {
+    if (pva & 15) {
+        uint32_t h = (16 - (pva & 15)) >> 2;
+        if (h >= n) h = n;
+        HdBiquad(obj + 32, s, p, h);
+        p += h; n -= h;
+    }
+    HdV4 m[8];
+    for (int r = 0; r < 8; ++r) m[r] = HdLd(obj + 4 * r);
+    HdV4 s0 = HdBc(s[0]), s1 = HdBc(s[1]), s2 = HdBc(s[2]), s3 = HdBc(s[3]);
+    const uint32_t body = n & ~3u;
+    for (uint32_t i = 0; i < body; i += 4) {
+        const HdV4 x = HdLd(p + i);
+        HdV4 a = (m[7] * s3 + m[6] * s2) + m[1] * HdBc(x[2]);
+        a = a + (m[0] * x + (m[5] * s1 + m[4] * s0));
+        const HdV4 y = a + (HdBc(x[0]) * m[3] + HdBc(x[1]) * m[2]);
+        HdSt(p + i, y);
+        s0 = HdBc(x[3]); s1 = HdBc(x[2]); s2 = HdBc(y[3]); s3 = HdBc(y[2]);
+    }
+    s[0] = s0[0]; s[1] = s1[0]; s[2] = s2[0]; s[3] = s3[0];
+    if (n - body) HdBiquad(obj + 32, s, p + body, n - body);
+}
 #endif

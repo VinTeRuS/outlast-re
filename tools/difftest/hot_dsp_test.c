@@ -149,6 +149,23 @@ static int TestD(int wild, uint32_t va) {
     return FloatsEq(d1->state, d2->state, 16) && FloatsEq(d1->data, d2->data, 1200) && d1->len == d2->len;
 }
 
+// E: f_010c28e0 (4-wide, block = 1) / f_010c2360 (scalar) biquad: matrix at +0, coefficients at +0x80, state pointer
+// at +0xa0; random buffer alignment, length and filter index.
+typedef void (__attribute__((thiscall)) *FnE)(void*, float*, uint32_t, uint32_t);
+struct E { float m[32]; float k[8]; uint32_t sp, pad[3]; float st[16]; float buf[160]; };
+static struct E *e1, *e2;
+static int TestE(int wild, uint32_t va, int block) {
+    float* f = (float*)e1;
+    for (unsigned i = 0; i < sizeof *e1 / 4; ++i) f[i] = RandFloat(wild);
+    const uint32_t idx = Rand() % 4, n = Rand() % 140, off = Rand() % 8;
+    memcpy(e2, e1, sizeof *e1);
+    e1->sp = (uint32_t)(uintptr_t)e1->st; e2->sp = (uint32_t)(uintptr_t)e2->st;
+    ((FnE)(uintptr_t)va)(e1, e1->buf + off, n, idx);
+    if (block) HdBiquadBlock(e2->m, e2->st + 4 * idx, e2->buf + off, (uint32_t)(uintptr_t)(e2->buf + off), n);
+    else HdBiquad(e2->k, e2->st + 4 * idx, e2->buf + off, n);
+    return FloatsEq(e1->st, e2->st, 16) && FloatsEq(e1->buf, e2->buf, 160);
+}
+
 int main(int argc, char** argv) {
     long n = argc > 1 ? atol(argv[1]) : 200000;
     MapAt(0x1116000, 0x2000); memcpy((void*)(uintptr_t)kAVa, kA, sizeof kA);
@@ -162,17 +179,21 @@ int main(int argc, char** argv) {
     c1 = aligned_alloc(16, (MAXC + 2 * GUARD) * 4); c2 = aligned_alloc(16, (MAXC + 2 * GUARD) * 4);
     MapAt(0x1103000, 0x1000); memcpy((void*)(uintptr_t)kDVa, kD, sizeof kD);
     d1 = malloc(sizeof *d1); d2 = malloc(sizeof *d2);
+    MapAt(0x10c2000, 0x1000); memcpy((void*)(uintptr_t)kEVa, kE, sizeof kE);
+    e1 = aligned_alloc(16, sizeof *e1); e2 = aligned_alloc(16, sizeof *e2);
     a1 = malloc(sizeof *a1); a2 = malloc(sizeof *a2);
     b1 = aligned_alloc(16, sizeof *b1); b2 = aligned_alloc(16, sizeof *b2);
     volatile uint32_t vaA = kAVa, vaB = kBVa;  // opaque to the optimizer
-    long badA = 0, badB = 0, badC = 0, badD = 0; volatile uint32_t vaC = 0x10fa3c0;
+    long badA = 0, badB = 0, badC = 0, badD = 0, badE = 0; volatile uint32_t vaC = 0x10fa3c0;
     for (long it = 0; it < n; ++it) {
         int wild = (it & 3) == 0;
         if (!TestA(wild, (FnA)(uintptr_t)vaA) && ++badA <= 3) printf("MISMATCH A case %ld wild %d\n", it, wild);
         if (!TestB(wild, (FnB)(uintptr_t)vaB) && ++badB <= 3) printf("MISMATCH B case %ld wild %d\n", it, wild);
         if (!TestC(wild, (FnC)(uintptr_t)vaC, 1) && ++badC <= 3) printf("MISMATCH C case %ld wild %d\n", it, wild);
         if (!TestD(wild, kDVa) && ++badD <= 3) printf("MISMATCH D case %ld wild %d\n", it, wild);
+        if (!TestE(wild, 0x10c28e0u, 1) && ++badE <= 3) printf("MISMATCH E4 case %ld wild %d\n", it, wild);
+        if (!TestE(wild, 0x10c2360u, 0) && ++badE <= 3) printf("MISMATCH E1 case %ld wild %d\n", it, wild);
     }
-    printf("%ld cases each: reverb A %ld, B %ld mismatches, FFT %ld, filter %ld\n", n, badA, badB, badC, badD);
-    return badA || badB || badC || badD;
+    printf("%ld cases each: reverb A %ld, B %ld mismatches, FFT %ld, filter %ld, biquad %ld\n", n, badA, badB, badC, badD, badE);
+    return badA || badB || badC || badD || badE;
 }

@@ -8,7 +8,7 @@ python3 -I - > $O/hot_dsp_orig.h <<'P'
 import pefile, os
 pe = pefile.PE(os.path.expanduser('~/outlast-re-data/game/Binaries/Win32/OLGame.exe'), fast_load=True)
 get = lambda va, n: pe.get_data(va - 0x400000, n)
-for name, va, end in (("A", 0x11176b0, 0x1117b0e), ("B", 0x1116f60, 0x11172fe), ("C", 0x10fa2a0, 0x10fad12), ("D", 0x11035c0, 0x11037e7)):
+for name, va, end in (("A", 0x11176b0, 0x1117b0e), ("B", 0x1116f60, 0x11172fe), ("C", 0x10fa2a0, 0x10fad12), ("D", 0x11035c0, 0x11037e7), ("E", 0x10c2360, 0x10c2ae0)):
     print("static const uint32_t k%sVa = 0x%xu;" % (name, va))
     print("static const unsigned char k%s[] = {%s};" % (name, ",".join(str(b) for b in get(va, end - va))))
 print("static const struct { uint32_t va; unsigned char bytes[16]; } kConsts[] = {")

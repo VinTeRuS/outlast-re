@@ -34,3 +34,17 @@ extern "C" void Native_011035c0(Ctx* c) {
     c->ecx = count;
     Return(c, c->eax);
 }
+
+// thiscall, stdcall args (buf, count, filter index): the biquad of a FMOD filter unit, scalar and 4-wide. eax as the
+// original leaves it: y1 of the state after a scalar loop, else the state's address.
+extern "C" void Native_010c2360(Ctx* c) {
+    const uint32_t st = R32(c->ecx + 0xa0) + 16 * Arg(c, 2);
+    HdBiquad(Ptr<float>(c->ecx + 0x80), Ptr<float>(st), Ptr<float>(Arg(c, 0)), Arg(c, 1));
+    Return(c, R32(st + 8), 3);
+}
+extern "C" void Native_010c28e0(Ctx* c) {
+    const uint32_t st = R32(c->ecx + 0xa0) + 16 * Arg(c, 2), buf = Arg(c, 0), n = Arg(c, 1);
+    HdBiquadBlock(Ptr<float>(c->ecx), Ptr<float>(st), Ptr<float>(buf), buf, n);
+    const uint32_t head = (buf & 15) ? std::min((16 - (buf & 15)) >> 2, n) : 0;
+    Return(c, ((n - head) & 3) ? R32(st + 8) : st, 3);
+}
