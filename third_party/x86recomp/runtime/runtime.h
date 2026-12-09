@@ -48,6 +48,20 @@ typedef void (*RecompFn)(Ctx*);
 /* Calls guest address `target`: a recompiled function when one exists, otherwise the host fallback (the
  * original native code in the prototype). The caller has already pushed the return address. */
 void RecompDispatch(Ctx* ctx, uint32_t target);
+/* Slow path of the inline cache below: dispatches and, for a recompiled function, fills *ic. */
+void RecompDispatchIc(Ctx* ctx, uint32_t target, uint64_t* ic);
+#ifdef RECOMP_GENERATED
+/* Inline cache per call site: a virtual call site mostly reaches one function, and the full dispatch (import check,
+ * hash probe) was ~30% of the render thread. *ic = target << 32 | offset of the function from RecompDispatch;
+ * one 64-bit word, so threads never see a target paired with another function. */
+#define RecompDispatch(c, t) ({ \
+        static uint64_t ic_; const uint32_t t_ = (t); \
+        const uint64_t v_ = __atomic_load_n(&ic_, __ATOMIC_RELAXED); \
+        if (__builtin_expect((uint32_t)(v_ >> 32) == t_ && t_, 1)) \
+            ((RecompFn)((uintptr_t)&RecompDispatch + (intptr_t)(int32_t)(uint32_t)v_))(c); \
+        else RecompDispatchIc((c), t_, &ic_); \
+    })
+#endif
 /* Call tracing (configs with TRACE_HOOKS): the host switches g_recomp_trace and logs in RecompTrace. */
 extern volatile int g_recomp_trace;
 void RecompTrace(Ctx* ctx, uint32_t va);

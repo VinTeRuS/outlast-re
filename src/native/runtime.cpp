@@ -209,6 +209,19 @@ static uint32_t FollowThunks(uint32_t target) {
 }
 
 
+extern "C" void RecompDispatchIc(Ctx* ctx, uint32_t target, uint64_t* ic) {
+    // Imports keep their own fast path (probe marks, tracing); only recompiled functions are cached.
+    RecompFn fn = native::InImportArea(target) ? nullptr : RecompLookup(target);
+    if (!fn) {
+        RecompDispatch(ctx, target);
+        return;
+    }
+    const intptr_t off = reinterpret_cast<intptr_t>(fn) - reinterpret_cast<intptr_t>(&RecompDispatch);
+    if (off == intptr_t(int32_t(off)))
+        __atomic_store_n(ic, (uint64_t(target) << 32) | uint32_t(int32_t(off)), __ATOMIC_RELAXED);
+    fn(ctx);
+}
+
 extern "C" void RecompDispatch(Ctx* ctx, uint32_t target) {
     // Import calls first (D3D alone makes 20 000-30 000 a frame): straight to the handler, no hash probes. A slot's
     // handler is in g_import_fast after its first call unless tracing or profiling needs the slow path.
