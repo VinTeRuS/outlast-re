@@ -310,6 +310,7 @@ void SelectVulkanDriver() {
         const bool system_unusable = GpuModel().rfind("Adreno8", 0) == 0;
         if (!system_unusable && SystemDriverApi(device) >= VK_API_VERSION_1_3) {
             Log("vulkan: using the system driver (vulkan_driver = turnip forces Turnip)");
+            setenv("OUTLASTRE_QCOM_SYSTEM", "1", 1);  // main.cpp: less host memory for DXVK on Qualcomm's driver
             return;
         }
         Log("vulkan: the system driver cannot run the game, trying Turnip again");

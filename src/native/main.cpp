@@ -511,9 +511,10 @@ int main(int argc, char** argv) {
     if (std::string hud = Setting("dxvk_hud", ""); !hud.empty()) setenv("DXVK_HUD", hud.c_str(), 1);
     // d3d9.freeManagedCopies (the fork's Android default) drops a managed texture's CPU copy after upload, so every
     // later LockRect reads the image back and waits for the GPU to finish the frame: Outlast locks managed textures
-    // all frame long (~18 ms of render thread sleep per frame). Keep the copies.
-    std::string dc = "d3d9.freeManagedCopies=False";
-    if (std::string extra = Setting("dxvk_config", ""); !extra.empty()) dc += ";" + extra;
+    // all frame long (~18 ms of render thread sleep per frame). Keep the copies, except on Qualcomm's own driver
+    // (Adreno 710 after a Turnip failure), whose host-visible allocations ran out and crashed the texture upload.
+    std::string dc = getenv("OUTLASTRE_QCOM_SYSTEM") ? "" : "d3d9.freeManagedCopies=False";
+    if (std::string extra = Setting("dxvk_config", ""); !extra.empty()) dc += (dc.empty() ? "" : ";") + extra;
     for (char& ch : dc) ch = ch == ',' ? ';' : ch;
     setenv("DXVK_CONFIG", dc.c_str(), 0);
     // upscale = 1: the fork's FSR 1 (EASU + RCAS) scales the render size to the swap chain
