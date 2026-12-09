@@ -211,7 +211,8 @@ static uint32_t FollowThunks(uint32_t target) {
 
 extern "C" void RecompDispatchIc(Ctx* ctx, uint32_t target, uint64_t* ic) {
     // Imports keep their own fast path (probe marks, tracing); only recompiled functions are cached.
-    RecompFn fn = native::InImportArea(target) ? nullptr : RecompLookup(target);
+    // (the thunk-area test inline: D3D alone makes 20 000-30 000 import calls a frame, all missing this cache)
+    RecompFn fn = (target - native::g_thunk_base) >> 4 < 0x10000u ? nullptr : RecompLookup(target);
     if (!fn) {
         RecompDispatch(ctx, target);
         return;
