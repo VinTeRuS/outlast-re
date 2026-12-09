@@ -69,6 +69,11 @@ for abi in "${ABIS[@]}"; do
     if [ "$abi" = arm64-v8a ] && [ -e "$TURNIP_ROOT/lib/libvulkan_freedreno.so" ]; then
         cp "$TURNIP_ROOT"/lib/*.so "$OUT/pkg/lib/$abi/"
     fi
+    # 0.1.9 shipped without Turnip (libmain built while android-turnip was missing): every Adreno crashed at start
+    if [ "$abi" = arm64-v8a ]; then
+        for f in "$OUT/pkg/lib/$abi/libvulkan_freedreno.so"; do [ -e "$f" ] || { echo "no Turnip in the APK" >&2; exit 1; }; done
+        for f in "$OUT/pkg/lib/$abi"/libmain.so "$OUT/pkg/lib/$abi"/libmain_v80.so; do [ -e "$f" ] || continue; grep -q LoadTurnip "$f" || { echo "$f: built without Turnip" >&2; exit 1; }; done
+    fi
     "$SDK"/ndk/*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded "$OUT/pkg/lib/$abi"/*.so
 done
 (cd "$OUT/pkg" && zip -q -r "$OUT/base.apk" classes.dex lib)
