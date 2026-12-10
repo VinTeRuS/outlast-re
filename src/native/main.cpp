@@ -13,6 +13,7 @@
 #include <sched.h>
 #include <sys/resource.h>
 #include <sys/sysinfo.h>
+#include <pthread.h>
 #include <signal.h>
 #include <ucontext.h>
 #include <unwind.h>
@@ -170,6 +171,34 @@ void OnCrash(int sig, siginfo_t* info, void* context) {
             return _URC_NO_REASON;
         },
         &walk);
+#if defined(__aarch64__)
+    {   // The faulting thread's frame-pointer chain: on some phones the unwinder above stops at the signal frame
+        // (libsigchain, sigreturn), so a crash in SDL or libc showed no caller. Only frames inside this thread's stack.
+        pthread_attr_t a;
+        void* lo = nullptr;
+        size_t size = 0;
+        if (pthread_getattr_np(pthread_self(), &a) == 0) {
+            pthread_attr_getstack(&a, &lo, &size);
+            pthread_attr_destroy(&a);
+        }
+        const uintptr_t slo = reinterpret_cast<uintptr_t>(lo), shi = slo + size;
+        uintptr_t fp = mc.regs[29];
+        for (int d = 0; d < 24 && fp >= slo && fp + 16 <= shi && !(fp & 7); ++d) {
+            const uintptr_t* f = reinterpret_cast<const uintptr_t*>(fp);
+            const uintptr_t ret = f[1] & 0x0000ffffffffffffull;  // without a pointer-auth code or tag
+            if (!ret) break;
+            char what[16];
+            snprintf(what, sizeof(what), "fp#%02d", d);
+            DescribeAddress(line, sizeof(line), what, ret);
+            CrashWrite(line);
+            Dl_info info{};
+            if (!walk.guest[0] && dladdr(reinterpret_cast<void*>(ret), &info) && info.dli_sname && !strncmp(info.dli_sname, "f_", 2))
+                snprintf(walk.guest, sizeof walk.guest, "%s", info.dli_sname);
+            if (f[0] <= fp) break;  // frames go up the stack
+            fp = f[0];
+        }
+    }
+#endif
     snprintf(line, sizeof(line), "crash: guest function %s (tools/syms.py f_<va> gives its name)", walk.guest[0] ? walk.guest : "none on the stack");
     CrashWrite(line);
     CrashWrite(g_device_line);
