@@ -9,10 +9,12 @@
 #include <atomic>
 #include <chrono>
 #include <cctype>
+#include <condition_variable>
 #include <cstring>
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "win.h"
@@ -47,7 +49,13 @@ struct Bink {
 #ifdef OUTLASTRE_FFMPEG
     AVFormatContext* fmt = nullptr;
     AVCodecContext* vdec = nullptr;
-    AVFrame* frame = nullptr;
+    AVFrame* frame = nullptr;       // the frame the game reads (BinkDoFrame)
+    AVFrame* back = nullptr;        // the worker decodes the next one here; swapped with frame under wm
+    // One worker per movie decodes a frame ahead (libavcodec stays off the game's render thread).
+    std::thread worker;
+    std::mutex wm;
+    std::condition_variable wcv;
+    bool want = false, ready = false, done = false, stop = false;
     AVPacket* pkt = nullptr;
     int vstream = -1;
     // sound: up to 4 audio streams (the tracks the game asked for), each decoded into the movie audio queue
@@ -106,22 +114,60 @@ void DecodeAudio(Bink* b) {
     }
 }
 
-// Next video frame into b->frame (decoded in decode order); false at the end of the file.
-bool DecodeNext(Bink* b) {
+// Next video frame into out (decoded in decode order); false at the end of the file.
+bool DecodeNext(Bink* b, AVFrame* out) {
     while (true) {
-        int r = avcodec_receive_frame(b->vdec, b->frame);
+        int r = avcodec_receive_frame(b->vdec, out);
         if (r == 0) return true;
         if (r != AVERROR(EAGAIN)) return false;
         r = av_read_frame(b->fmt, b->pkt);
         if (r < 0) {
             avcodec_send_packet(b->vdec, nullptr);  // flush
-            r = avcodec_receive_frame(b->vdec, b->frame);
+            r = avcodec_receive_frame(b->vdec, out);
             return r == 0;
         }
         if (b->pkt->stream_index == b->vstream) avcodec_send_packet(b->vdec, b->pkt);
         else DecodeAudio(b);
         av_packet_unref(b->pkt);
     }
+}
+
+// Worker: decodes one frame whenever the game has taken the previous one (`want`), then waits.
+void Worker(Bink* b) {
+    std::unique_lock<std::mutex> lock(b->wm);
+    while (true) {
+        b->wcv.wait(lock, [b] { return b->want || b->stop; });
+        if (b->stop) return;
+        b->want = false;
+        lock.unlock();
+        const bool ok = DecodeNext(b, b->back);
+        lock.lock();
+        (ok ? b->ready : b->done) = true;
+        b->wcv.notify_all();
+    }
+}
+
+// The decoded frame is in b->frame; false at the end of the file. Waits for the worker if it is not ready yet.
+bool TakeFrame(Bink* b) {
+    std::unique_lock<std::mutex> lock(b->wm);
+    b->wcv.wait(lock, [b] { return b->ready || b->done; });
+    if (!b->ready) return false;
+    std::swap(b->frame, b->back);
+    b->ready = false;
+    b->want = true;
+    b->wcv.notify_all();
+    return true;
+}
+
+// Stops and joins the worker (BinkClose, and before any seek).
+void StopWorker(Bink* b) {
+    if (!b->worker.joinable()) return;
+    {
+        std::lock_guard<std::mutex> lock(b->wm);
+        b->stop = true;
+    }
+    b->wcv.notify_all();
+    b->worker.join();
 }
 #endif
 
@@ -198,6 +244,7 @@ void k_BinkOpen(Ctx* c) {  // HBINK BinkOpen(const char* name, u32 flags)
         return;
     }
     b->frame = av_frame_alloc();
+    b->back = av_frame_alloc();
     b->pkt = av_packet_alloc();
     // Sound, as binkw32 does it: with BINKSNDTRACK the tracks named by BinkSetSoundTrack, else the first track. Audio streams follow the video one; their id is the Bink track ID.
     std::string tracks;
@@ -241,6 +288,8 @@ void k_BinkOpen(Ctx* c) {  // HBINK BinkOpen(const char* name, u32 flags)
     W32(b->guest + 24, b->rate_div);
     W32(b->guest + 32, flags);  // OpenFlags
     W32(b->guest + kOffHost, 0);
+    b->want = true;  // prefetch the first frame
+    b->worker = std::thread(Worker, b);
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_binks[b->guest] = b;
@@ -277,7 +326,9 @@ void k_BinkClose(Ctx* c) {
         if (b->movie) --g_movies_open;
         else --g_menu_videos_open;
 #ifdef OUTLASTRE_FFMPEG
+        StopWorker(b);
         av_frame_free(&b->frame);
+        av_frame_free(&b->back);
         av_packet_free(&b->pkt);
         avcodec_free_context(&b->vdec);
         for (auto*& ad : b->adec) avcodec_free_context(&ad);
@@ -329,7 +380,7 @@ void k_BinkDoFrame(Ctx* c) {
             p ? R32(p + 8) : 0);
     }
     if (b && b->fb_guest && !b->eof) {
-        if (!DecodeNext(b)) {
+        if (!TakeFrame(b)) {
             Log("BinkDoFrame(%08x): no more frames after %u", Arg(c, 0), b->decoded);
             b->eof = true;
         } else {

@@ -62,9 +62,9 @@ void OpenDevice() {
 // the previous call's last frame). At most 2 s are kept: a movie that runs ahead of the sound drops the oldest.
 void MovieAudioPush(int track, const float* st, int frames, int rate) {
     if (track < 0 || track >= kMovieTracks || rate <= 0 || frames <= 0) return;
+    std::lock_guard<std::mutex> l(g_movie_mutex);  // also covers OpenDevice: pushes come from one worker per movie
     OpenDevice();
     if (!g_device) return;
-    std::lock_guard<std::mutex> l(g_movie_mutex);
     auto& q = g_movie[track];
     auto& rs = g_movie_rs[track];
     const double step = double(rate) / double(g_out_rate);
