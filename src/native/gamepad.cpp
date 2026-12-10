@@ -44,9 +44,27 @@ SDL_GameController* Pad(uint32_t index) {
                 if (told.insert(SDL_JoystickGetDeviceInstanceID(j)).second) {
                     char guid[64];
                     SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(j), guid, sizeof guid);
-                    Log("xinput: joystick \"%s\" (%s) is not a game controller for SDL", SDL_JoystickNameForIndex(j), guid);
+                    // A pad SDL has no mapping for worked in menus (its keys arrive as keyboard keys) but not in
+                    // gameplay, which reads XInput only (GameSir G8+, outlast-re #3). One with sticks and enough
+                    // buttons gets SDL's own Android layout; other devices (sensors, remotes) stay out.
+                    int axes = 0, buttons = 0;
+                    if (SDL_Joystick* js = SDL_JoystickOpen(j)) {
+                        axes = SDL_JoystickNumAxes(js);
+                        buttons = SDL_JoystickNumButtons(js);
+                        SDL_JoystickClose(js);
+                    }
+                    const bool fallback = axes >= 4 && buttons >= 10;
+                    Log("xinput: joystick \"%s\" (%s, %d axes, %d buttons) is not a game controller for SDL%s",
+                        SDL_JoystickNameForIndex(j), guid, axes, buttons, fallback ? ": default Android mapping" : "");
+                    if (fallback) {
+                        const std::string m = std::string(guid) + ",fallback," +
+                            "a:b0,b:b1,x:b2,y:b3,back:b4,guide:b5,start:b6,leftstick:b7,rightstick:b8,leftshoulder:b9,"
+                            "rightshoulder:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,leftx:a0,lefty:a1,rightx:a2,"
+                            "righty:a3,lefttrigger:a4,righttrigger:a5,";
+                        SDL_GameControllerAddMapping(m.c_str());
+                    }
                 }
-                continue;
+                if (!SDL_IsGameController(j)) continue;
             }
             SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(j);
             bool used = false;
