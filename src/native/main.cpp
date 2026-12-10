@@ -68,12 +68,15 @@ Ring<8> g_gpu_ring;
 char g_device_line[512] = "crash: device unknown";
 }  // namespace
 
+[[noreturn]] void StartupFailure(const char* what);
+
 void Log(const char* fmt, ...) {
     char buf[2304];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+    {
     std::lock_guard<std::mutex> lock(g_log_mutex);
 #ifdef __ANDROID__
     __android_log_write(ANDROID_LOG_INFO, "outlastre", buf);
@@ -90,6 +93,16 @@ void Log(const char* fmt, ...) {
         g_exc_ring.Add(buf);
     } else if (!strncmp(buf, "vulkan: ", 8) && !strstr(buf, "extensions") && !strstr(buf, "logcat")) {
         g_gpu_ring.Add(buf);
+    }
+    }
+    // Fatal engine error: tell the player instead of crashing silently (outside the lock, it logs).
+    static std::atomic<bool> fatal_shown{false};
+    const char* err = !strncmp(buf, "ue3:", 4) ? strstr(buf, "appError called: ") : nullptr;
+    if (err && !fatal_shown.exchange(true)) {
+        std::string msg = err + strlen("appError called: ");
+        if (msg.find("Failed to load package") != std::string::npos)
+            msg += "\n\nSome game files are missing: copy the whole game folder from the PC again.";
+        StartupFailure(msg.c_str());
     }
 }
 

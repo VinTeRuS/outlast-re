@@ -102,6 +102,9 @@ public class SetupActivity extends Activity {
     private static java.util.List<String> missing(File dir) {
         java.util.List<String> out = new java.util.ArrayList<>();
         for (String r : REQUIRED) if (find(dir, r) == null) out.add(r);
+        // The engine enters this DLC package at startup; a partial copy of the DLC folder crashes it.
+        String dlc = "OLGame/CookedPCConsoleDLC/DLC_Intro_Persistent.upk";
+        if (find(dir, "OLGame/CookedPCConsoleDLC") != null && find(dir, dlc) == null) out.add(dlc);
         return out;
     }
 
