@@ -75,8 +75,11 @@ void Report() {
         static const bool busiest = SettingInt("cpu_profile_busiest", 0) != 0;
         uint32_t only_tid = 0;
         // cpu_profile_busiest = 2: buckets from the thread that calls Present (the render thread)
+        // cpu_profile_busiest = 3: buckets from the main guest thread (game loop / message pump)
         if (busiest && SettingInt("cpu_profile_busiest", 0) == 2) {
             only_tid = native::g_render_tid.load(std::memory_order_relaxed);
+        } else if (busiest && SettingInt("cpu_profile_busiest", 0) == 3) {
+            only_tid = native::g_main_tid.load(std::memory_order_relaxed);
         } else if (busiest) {
             std::unordered_map<uint32_t, uint32_t> cnt;
             uint32_t best = 0;
@@ -140,11 +143,11 @@ void Report() {
             Log("profile modules:%s", ml.c_str());
             if (!t.empty()) {  // the busiest thread (the game's render thread)
                 std::vector<std::pair<uint32_t, std::string>> r;
-                for (auto& [mod, c] : thread_modules[t[0].second]) r.push_back({c, mod});
+                for (auto& [mod, c] : thread_modules[only_tid ? only_tid : t[0].second]) r.push_back({c, mod});
                 std::sort(r.rbegin(), r.rend());
                 std::string rl;
                 for (size_t k = 0; k < r.size() && k < 12; ++k) rl += " " + r[k].second + ":" + std::to_string(r[k].first);
-                Log("profile modules of thread %u:%s", t[0].second, rl.c_str());
+                Log("profile modules of thread %u:%s", only_tid ? only_tid : t[0].second, rl.c_str());
             }
         }
         seen = head;

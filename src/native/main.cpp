@@ -635,6 +635,7 @@ int main(int argc, char** argv) {
         GuestCall(R32(cb), {g_engine.base, 1, 0});
     }
     Log("entry point %08x", g_engine.entry);
+    g_main_tid.store(uint32_t(gettid()), std::memory_order_relaxed);
     uint32_t code = GuestCall(g_engine.entry, {});
     // The CRT startup normally leaves through ExitProcess; returning means it gave up.
     Log("entry point returned %u", code);
