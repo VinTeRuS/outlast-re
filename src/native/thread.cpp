@@ -12,7 +12,7 @@
 
 namespace native {
 
-extern thread_local Ctx* tl_ctx;
+// tl_st: guest.h
 
 namespace {
 
@@ -167,7 +167,7 @@ extern "C" void NativeFiberMain(void* fiber) {
     Fiber* f = static_cast<Fiber*>(fiber);
     GuestThread* t = CurrentThread();
     t->stack_hi = f->stack_hi;  // GuestCall starts from the fiber's own guest stack
-    tl_ctx = nullptr;
+    tl_st.ctx = nullptr;
     GuestCall(f->start, {f->param});
     Fatal("fiber %08x returned from its start routine", f->handle);
 }
@@ -206,13 +206,13 @@ void FiberSwitch(uint32_t handle) {
     if (!from || !to) Fatal("SwitchToFiber %08x without a current fiber", handle);
     if (from == to) return;
     // Per-fiber host state that lives in thread-locals: the active Ctx and the guest stack top.
-    Ctx* saved_ctx = tl_ctx;
+    Ctx* saved_ctx = tl_st.ctx;
     uint32_t saved_stack_hi = t->stack_hi;
     SetCurrentFiber(t, to);
     native_fiber_switch(&from->sp, to->sp);
     // Resumed.
     SetCurrentFiber(t, from);
-    tl_ctx = saved_ctx;
+    tl_st.ctx = saved_ctx;
     t->stack_hi = saved_stack_hi;
 }
 

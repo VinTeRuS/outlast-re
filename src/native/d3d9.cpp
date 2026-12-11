@@ -1692,7 +1692,7 @@ M(IDirect3DDevice9, SetSamplerState) {
     static std::atomic<uint32_t> aniso[17], minf[4], mipf[4];
     const DWORD type = Arg(c, 2), value = Arg(c, 3);
     // (load first: an atomic add on every call, from several threads, is a contended cache line)
-    if (calls.load(std::memory_order_relaxed) < 200000) if (uint32_t n = calls.fetch_add(1); n < 200000) {
+    if (__builtin_expect(calls.load(std::memory_order_relaxed) < 200000, 0)) if (uint32_t n = calls.fetch_add(1); n < 200000) {
         if (type == D3DSAMP_MAXANISOTROPY) ++aniso[value > 16 ? 16 : value];
         if (type == D3DSAMP_MINFILTER) ++minf[value & 3];
         if (type == D3DSAMP_MIPFILTER) ++mipf[value & 3];
@@ -1707,18 +1707,16 @@ M(IDirect3DDevice9, SetSamplerState) {
     }
     // max_aniso (default 16 = as the game asks): cap on anisotropic filtering, which the game sets to 16x on about
     // half its samplers.
-    static const DWORD max_aniso = DWORD(SettingInt("max_aniso", 16));
+    // (both settings in one static: one init guard on the hot path instead of two)
+    static const struct { DWORD max_aniso; bool cache_on; } cfg = {DWORD(SettingInt("max_aniso", 16)),
+                                                                   SettingInt("sampler_cache", 1) != 0};
     DWORD v = value;
-    if (type == D3DSAMP_MAXANISOTROPY) {
-        const DWORD cap = max_aniso;
-        if (v > cap) v = cap;
-    }
+    if (type == D3DSAMP_MAXANISOTROPY && v > cfg.max_aniso) v = cfg.max_aniso;
     // UE3 sets ~20000 sampler states a frame, nearly all the value the sampler already has; each one costs a guest ->
     // host call plus DXVK's own bookkeeping. Known values are skipped (off once the game uses state blocks, whose
     // Apply would change states behind this cache; cleared on Reset). Setting sampler_cache.
-    static const bool cache_on = SettingInt("sampler_cache", 1) != 0;
     const DWORD stage = Arg(c, 1);
-    if (cache_on && !g_state_blocks_used && type < kSamplerTypes && stage < kSamplerStages) {
+    if (cfg.cache_on && !g_state_blocks_used && type < kSamplerTypes && stage < kSamplerStages) {
         uint32_t& slot = g_sampler_cache[stage][type];
         if (slot == v + 1) {
             Return(c, uint32_t(D3D_OK), 4);

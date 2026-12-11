@@ -154,6 +154,10 @@ void PerfHintAddThread(int tid);
 // game and audio threads take the same line from each other's cores (false sharing).
 struct alignas(64) ProbeMark { std::atomic<uint32_t> cur{0}; int tid = 0; };  // probe.cpp
 ProbeMark* ProbeSelf();
+// Per-thread state of the import fast path in one TLS block (one TLS access per call, not two): the Ctx of the
+// last host call-out and this thread's probe mark (null until first use).
+struct TlState { Ctx* ctx; ProbeMark* pm; };
+extern thread_local TlState tl_st;
 void ProbeFrame(double frame_ms, unsigned long long frame);
 void PerfHintFrame(int64_t start_ns, int64_t total_ns, int64_t cpu_ns, int64_t gpu_ns);  // ADPF, perf_hint.cpp
 std::string TakeIoStats();   // kernel32.cpp: file reads since the last call

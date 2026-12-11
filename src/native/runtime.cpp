@@ -72,7 +72,7 @@ void BuildHash() {
 
 // Ctx of the guest code that most recently called out to the host on this thread/fiber; host callbacks into guest
 // code continue below its stack pointer.
-thread_local Ctx* tl_ctx = nullptr;
+thread_local TlState tl_st;
 uint32_t g_engine_lo = 0, g_engine_hi = 0;
 
 }  // namespace native
@@ -229,25 +229,27 @@ extern "C" void RecompDispatch(Ctx* ctx, uint32_t target) {
     if (const uint32_t slot = (target - native::g_thunk_base) >> 4;
         slot < 0x10000u && !(target & 15) && native::g_import_fast[slot] &&
         !native::g_trace_until_ns.load(std::memory_order_relaxed)) {
-        Ctx* saved = tl_ctx;
-        tl_ctx = ctx;
-        native::ProbeMark* pm = native::ProbeSelf();
+        native::TlState& t = native::tl_st;  // one TLS access; the probe mark is cached beside the Ctx
+        Ctx* saved = t.ctx;
+        t.ctx = ctx;
+        native::ProbeMark* pm = t.pm ? t.pm : (t.pm = native::ProbeSelf());
         const uint32_t prev = pm->cur.load(std::memory_order_relaxed);
         pm->cur.store(slot + 1, std::memory_order_relaxed);
         native::g_import_fast[slot](ctx);
         pm->cur.store(prev, std::memory_order_relaxed);
-        tl_ctx = saved;
+        t.ctx = saved;
         return;
     }
     if (native::InImportArea(target)) {
-        Ctx* saved = tl_ctx;
-        tl_ctx = ctx;
-        native::ProbeMark* pm = native::ProbeSelf();
+        native::TlState& t = native::tl_st;  // one TLS access; the probe mark is cached beside the Ctx
+        Ctx* saved = t.ctx;
+        t.ctx = ctx;
+        native::ProbeMark* pm = t.pm ? t.pm : (t.pm = native::ProbeSelf());
         const uint32_t prev = pm->cur.load(std::memory_order_relaxed);
         pm->cur.store(((target - native::g_thunk_base) >> 4) + 1, std::memory_order_relaxed);
         native::DispatchImport(ctx, target);
         pm->cur.store(prev, std::memory_order_relaxed);
-        tl_ctx = saved;
+        t.ctx = saved;
         return;
     }
     if (RecompFn fn = RecompLookup(target)) {
@@ -262,8 +264,8 @@ extern "C" void RecompDispatch(Ctx* ctx, uint32_t target) {
         }
         target = real;
     }
-    Ctx* saved = tl_ctx;
-    tl_ctx = ctx;
+    Ctx* saved = tl_st.ctx;
+    tl_st.ctx = ctx;
     if (!DispatchImport(ctx, target)) {
         // Usually a call through a vtable: show the registers and what the object and its vtable look like.
         Log("bad call to %08x: eax %08x ecx %08x edx %08x ebx %08x esi %08x edi %08x esp %08x", target, ctx->eax, ctx->ecx,
@@ -288,7 +290,7 @@ extern "C" void RecompDispatch(Ctx* ctx, uint32_t target) {
         }
         Fatal("call to %08x: neither recompiled nor an import (return address %08x)", target, R32(ctx->esp));
     }
-    tl_ctx = saved;
+    tl_st.ctx = saved;
 }
 
 // Spinlocks for locked operations on misaligned addresses (runtime.h RecompLockAddr), shared by all generated code.
@@ -380,7 +382,7 @@ namespace {
 struct EhSlot {
     jmp_buf host;
     Ctx* guest_ctx;  // the installing function's context: the throw ran on a nested one (GuestCall)
-    Ctx* host_ctx;   // tl_ctx at the install: the abandoned host frames above it may have changed it
+    Ctx* host_ctx;   // tl_st.ctx at the install: the abandoned host frames above it may have changed it
     uint32_t target;
 };
 thread_local std::unordered_map<uint32_t, EhSlot> tl_eh;  // entries of dead frames stay until their address is reused
@@ -399,7 +401,7 @@ extern "C" jmp_buf* RecompEhPrepare(Ctx* ctx, uint32_t node) {
     }
     EhSlot& s = tl_eh[node];
     s.guest_ctx = ctx;
-    s.host_ctx = tl_ctx;
+    s.host_ctx = tl_st.ctx;
     return &s.host;
 }
 
@@ -413,7 +415,7 @@ extern "C" void RecompEhResume(Ctx* ctx, uint32_t node, uint32_t target) {
 
 extern "C" void RecompEhLand(Ctx* ctx, uint32_t node) {
     EhSlot& s = tl_eh[node];
-    tl_ctx = s.host_ctx;
+    tl_st.ctx = s.host_ctx;
     RecompDispatch(ctx, s.target);
 }
 
@@ -425,7 +427,7 @@ uint32_t GuestCall(uint32_t va, std::initializer_list<uint32_t> args, uint32_t e
     GuestThread* t = CurrentThread();
     Ctx ctx;
     memset(&ctx, 0, sizeof(ctx));
-    ctx.esp = (tl_ctx ? tl_ctx->esp - 256 : t->stack_hi - 64) & ~15u;
+    ctx.esp = (tl_st.ctx ? tl_st.ctx->esp - 256 : t->stack_hi - 64) & ~15u;
     ctx.fs_base = t->teb;
     ctx.stack_lo = t->stack_lo;  // B* accessors: [ebp + k] on this stack skips TSO ordering
     ctx.stack_hi = t->stack_hi;
@@ -434,10 +436,10 @@ uint32_t GuestCall(uint32_t va, std::initializer_list<uint32_t> args, uint32_t e
     const uint32_t* a = args.end();
     while (a != args.begin()) Push32(&ctx, *--a);
     Push32(&ctx, 0xfffffff0u);  // return address; never jumped to
-    Ctx* saved = tl_ctx;
-    tl_ctx = nullptr;
+    Ctx* saved = tl_st.ctx;
+    tl_st.ctx = nullptr;
     fn(&ctx);
-    tl_ctx = saved;
+    tl_st.ctx = saved;
     if (edx_out) *edx_out = ctx.edx;
     return ctx.eax;
 }
@@ -446,12 +448,12 @@ uint32_t GuestCall(uint32_t va, std::initializer_list<uint32_t> args, uint32_t e
 
 // Debug: OUTLASTRE_SELFTEST=1 runs a few of the exe's own CRT float routines with known inputs (called once the CRT is up).
 namespace native {
-// GuestCall from a recompiled function's hook: the guest stack below c->esp is free, whatever tl_ctx says.
+// GuestCall from a recompiled function's hook: the guest stack below c->esp is free, whatever tl_st.ctx says.
 uint32_t GuestCallFrom(Ctx* c, uint32_t va, std::initializer_list<uint32_t> args, uint32_t ecx) {
-    Ctx* saved = tl_ctx;
-    tl_ctx = c;
+    Ctx* saved = tl_st.ctx;
+    tl_st.ctx = c;
     uint32_t r = GuestCall(va, args, ecx);
-    tl_ctx = saved;
+    tl_st.ctx = saved;
     return r;
 }
 static double GuestCallF(uint32_t va, std::initializer_list<uint32_t> args) {
@@ -460,7 +462,7 @@ static double GuestCallF(uint32_t va, std::initializer_list<uint32_t> args) {
     GuestThread* t = CurrentThread();
     Ctx ctx;
     memset(&ctx, 0, sizeof(ctx));
-    ctx.esp = (tl_ctx ? tl_ctx->esp - 256 : t->stack_hi - 64) & ~15u;
+    ctx.esp = (tl_st.ctx ? tl_st.ctx->esp - 256 : t->stack_hi - 64) & ~15u;
     ctx.fs_base = t->teb;
     ctx.stack_lo = t->stack_lo;
     ctx.stack_hi = t->stack_hi;
@@ -468,10 +470,10 @@ static double GuestCallF(uint32_t va, std::initializer_list<uint32_t> args) {
     const uint32_t* a = args.end();
     while (a != args.begin()) Push32(&ctx, *--a);
     Push32(&ctx, 0xfffffff0u);
-    Ctx* saved = tl_ctx;
-    tl_ctx = nullptr;
+    Ctx* saved = tl_st.ctx;
+    tl_st.ctx = nullptr;
     fn(&ctx);
-    tl_ctx = saved;
+    tl_st.ctx = saved;
     return ctx.st[(ctx.st_top) & 7];
 }
 void RunSelfTest() {
