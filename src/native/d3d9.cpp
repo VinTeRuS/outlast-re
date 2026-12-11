@@ -537,6 +537,11 @@ uint32_t RectRows(const D3DSURFACE_DESC& d, const RECT* r) {
 
 // lock_stats: where DXVK's texture LockRect time goes, by format/size/pool/kind; the top 6 every 2000 locks (which
 // plain locks wait for the GPU on the phone: the render thread spent a third of its time there).
+// One lookup for all the timing below: the clock/getrusage calls are real syscalls on arm64 and UE3 locks every frame.
+static bool LockStats() {
+    static const bool stats = SettingInt("lock_stats", 0) != 0;
+    return stats;
+}
 uint64_t ThreadCpuNs() {
     timespec ts;
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
@@ -557,8 +562,7 @@ void NoteSwitches(uint64_t before) {
 }
 void LockTime(const D3DSURFACE_DESC& d, bool rect, DWORD flags, std::chrono::steady_clock::duration took,
               uint64_t cpu_ns) {
-    static const bool stats = SettingInt("lock_stats", 0) != 0;
-    if (!stats) return;
+    if (!LockStats()) return;
     struct Acc { uint64_t n = 0, ns = 0, cpu = 0; };
     static std::mutex m;
     static std::map<std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, int>, Acc> acc;
@@ -1895,6 +1899,7 @@ M(IDirect3DTexture9, LockRect) {
         TexAdapt copy = *a;
         HRESULT hr = AdaptedLockRect(t, level, copy, level, rect, Arg(c, 4), Arg(c, 2),
                                      [&](UINT host_level, D3DLOCKED_RECT* lr) {
+                                         if (!LockStats()) return t->LockRect(host_level, lr, rect, Arg(c, 4));
                                          const auto t0 = std::chrono::steady_clock::now();
                                          const uint64_t c0 = ThreadCpuNs(), sw = ThreadSwitches();
                                          HRESULT r = t->LockRect(host_level, lr, rect, Arg(c, 4));
@@ -1943,13 +1948,15 @@ M(IDirect3DTexture9, LockRect) {
         }
     }
     const bool discard = plane_discard && plane;
-    const auto t0 = std::chrono::steady_clock::now();
-    const uint64_t c0 = ThreadCpuNs(), sw = ThreadSwitches();
+    const bool stats = LockStats();
+    std::chrono::steady_clock::time_point t0;
+    uint64_t c0 = 0, sw = 0;
+    if (stats) t0 = std::chrono::steady_clock::now(), c0 = ThreadCpuNs(), sw = ThreadSwitches();
     HRESULT hr = t->LockRect(level, &lr, rect, discard ? flags | D3DLOCK_DISCARD : flags);
-    NoteSwitches(sw);
+    if (stats) NoteSwitches(sw);
     if (discard && FAILED(hr)) hr = t->LockRect(level, &lr, rect, flags);  // the runtime refused DISCARD here
     else if (discard) flags |= D3DLOCK_DISCARD;
-    LockTime(desc, rect != nullptr, flags, std::chrono::steady_clock::now() - t0, ThreadCpuNs() - c0);
+    if (stats) LockTime(desc, rect != nullptr, flags, std::chrono::steady_clock::now() - t0, ThreadCpuNs() - c0);
     LockRectCommon(c, t, level, hr, lr, desc, rect, flags, Arg(c, 2), 5);
 }
 M(IDirect3DTexture9, UnlockRect) {
