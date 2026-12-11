@@ -39,6 +39,15 @@ SDL_GameController* Pad(uint32_t index) {
     }
     if (!g_pads[index]) {
         for (int j = 0; j < SDL_NumJoysticks(); ++j) {
+            // "uinput-*" is a virtual device injected by the phone's software (Xiaomi game tools); it would take
+            // slot 0 and leave the real pad dead in gameplay (outlast-re #3). Skipped before any mapping too.
+            const char* jname = SDL_JoystickNameForIndex(j);
+            if (jname && SDL_strncasecmp(jname, "uinput-", 7) == 0) {
+                static std::set<SDL_JoystickID> skipped;
+                if (skipped.insert(SDL_JoystickGetDeviceInstanceID(j)).second)
+                    Log("xinput: skipped virtual input device \"%s\"", jname);
+                continue;
+            }
             if (!SDL_IsGameController(j)) {  // seen once per device: why a pad does not work (issue #21)
                 static std::set<SDL_JoystickID> told;
                 if (told.insert(SDL_JoystickGetDeviceInstanceID(j)).second) {
