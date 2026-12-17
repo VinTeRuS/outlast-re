@@ -107,14 +107,14 @@ int DeviceTier() {
             for (const char* k : l) if (s.find(k) != std::string::npos) return true;
             return false;
         };
-        // Snapdragon 8 Gen 1+ / 8 Elite, Dimensity 9000+, Tensor G3+, Exynos 2200+
+        // Snapdragon 8 Gen 1+ / 8s Gen 4 / 8 Elite, Dimensity 9000+ (9500 = mt6993), Tensor G3+, Exynos 2200+
         if (any({"sm8450", "sm8475", "sm8550", "sm8650", "sm8750", "sm8850", "taro", "cape", "kalama", "pineapple", "sun",
-                 "mt6983", "mt6985", "mt6989", "mt6991", "zuma", "laguna", "s5e9925", "s5e9945", "s5e9955",
+                 "sm8735", "mt6983", "mt6985", "mt6989", "mt6991", "mt6993", "zuma", "laguna", "s5e9925", "s5e9945", "s5e9955",
                  "gs101", "gs201"}))  // Tensor G1/G2 too: the owner's Pixel 6 is the 1080p/60 target
             t = 2;
-        // Snapdragon 865/870/888, 7+ Gen 2+, Dimensity 8000/1200, Tensor G1/G2, Exynos 2100
+        // Snapdragon 865/870/888, 7+ Gen 2+, 8s Gen 3, Dimensity 8000/1200/8300/8400, Exynos 2100/1580
         else if (any({"sm8250", "kona", "sm8350", "lahaina", "sm7475", "sm7550", "sm7675", "mt6893", "mt6895", "mt6896",
-                      "s5e9840"}))
+                      "mt6897", "mt6899", "sm8635", "s5e9840", "s5e8855"}))
             t = 1;
         else
             t = 0;
