@@ -411,6 +411,41 @@ void k_BinkDoFrame(Ctx* c) {
     Return(c, 0, 1);
 }
 
+// BinkGoto(bink, frame, flags): frames are 1-based. The worker is joined and restarted, the demuxer rewound to the start
+// (Bink keyframes only guarantee a clean restart at 0) and frame-1 frames decoded and dropped, so the next BinkDoFrame delivers `frame`.
+void k_BinkGoto(Ctx* c) {
+    Bink* b = Find(Arg(c, 0));
+#ifdef OUTLASTRE_FFMPEG
+    if (b && b->fb_guest) {
+        static std::atomic<int> logged{0};
+        const uint32_t frame = std::max<uint32_t>(1, std::min<uint32_t>(Arg(c, 1), b->frames));
+        if (logged.fetch_add(1) < 12) Log("BinkGoto(%08x, %u)", Arg(c, 0), Arg(c, 1));
+        StopWorker(b);
+        if (av_seek_frame(b->fmt, b->vstream, 0, AVSEEK_FLAG_BACKWARD) < 0) Log("BinkGoto(%08x): seek failed", Arg(c, 0));
+        avcodec_flush_buffers(b->vdec);
+        for (auto* ad : b->adec)
+            if (ad) avcodec_flush_buffers(ad);
+        for (uint32_t i = 1; i < frame && DecodeNext(b, b->back); ++i) {}
+        MovieAudioClear();  // the skipped frames queued their sound
+        {
+            std::lock_guard<std::mutex> lock(b->wm);
+            b->want = true;  // prefetch the target frame
+            b->ready = b->done = b->stop = false;
+        }
+        b->worker = std::thread(Worker, b);
+        b->decoded = 0;
+        b->eof = false;
+        W32(b->guest + 12, frame);
+        W32(b->guest + 16, 0);  // like a fresh open: the frame is new
+        b->start = std::chrono::steady_clock::now() - std::chrono::microseconds(
+            int64_t(double(frame - 1) * double(b->rate_div) / double(b->rate) * 1e6));
+    }
+#else
+    (void)b;
+#endif
+    Return(c, 0, 3);
+}
+
 void k_BinkNextFrame(Ctx* c) {
     uint32_t g = Arg(c, 0);
     if (Bink* b = Find(g)) {
@@ -478,7 +513,7 @@ const ImportDef kBink[] = {
      {"binkw32.dll", "_BinkOpenXAudio2@4", k_OpenXAudio2},
     {"binkw32.dll", "_BinkGetError@0", k_GetError}, {"binkw32.dll", "_BinkGetRects@8", k_BinkGetRects},
     {"binkw32.dll", "_BinkGetKeyFrame@12", k_Zero3}, {"binkw32.dll", "_BinkGetRealtime@12", k_Zero3},
-    {"binkw32.dll", "_BinkGoto@12", k_Zero3}, {"binkw32.dll", "_BinkSetSpeakerVolumes@20", k_Zero5},
+    {"binkw32.dll", "_BinkGoto@12", k_BinkGoto}, {"binkw32.dll", "_BinkSetSpeakerVolumes@20", k_Zero5},
     {"binkw32.dll", "_BinkSetSoundSystem@8", k_One2},
     {"binkw32.dll", "_BinkSetIOSize@4", k_One1},
 };
