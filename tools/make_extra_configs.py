@@ -8,7 +8,7 @@ import os, re, subprocess, sys
 import pefile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FIND = f"{ROOT}/third_party/x86recomp/tools/find_helpers.py"
+FIND = f"{ROOT}/third_party/recompkit/recomp/find_helpers.py"
 EXTRA = os.path.expanduser("~/outlast-re-data/extra")
 BASES = {"physxcore": 0x10000000, "physxcooking": 0x10280000, "physxloader": 0x10300000, "physxextensions": 0x10320000,
          "nxcharacter": 0x10360000, "apexframework_x86": 0x10400000, "apex_clothing_x86": 0x10560000,
@@ -68,6 +68,7 @@ JUMP_TABLES = {{}}
 NATIVE_ALWAYS = True
 NATIVE_OVERRIDES = {{{", ".join(f"{v:#x}" for v in sorted(native))}}}  # memcpy/memmove: host memmove (game_imports.cpp)
 TRACE_HOOKS = True
+ICACHE = True
 ''')
     print(f"{name}: base {base:#x}, helpers {len(helpers)}, memmove {[hex(v) for v in sorted(native)]}")
 

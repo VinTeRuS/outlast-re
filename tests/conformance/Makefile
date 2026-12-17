@@ -1,7 +1,7 @@
 # Conformance tests: each src/<t>.c is built as a 32-bit PE, run under Wine (reference) and recompiled + run on the
 # native host (src/native); stdout must match. `make -C tests/conformance -k -j`, or run.sh for the PASS/FAIL table.
 SRC := ../../src/native
-RT := ../../third_party/x86recomp
+RT := ../../third_party/recompkit
 B := ../../build/conf
 TESTS := $(basename $(notdir $(wildcard src/*.c)))
 HOST_SRCS := memory loader imports runtime thread kernel32 config compat_imports ol_imports
@@ -26,12 +26,12 @@ $(B)/%.exe: src/%.c src/t.h
 	$(CC32) $(CFLAGS32) $(CFLAGS32_$*) -o $@ $< -lkernel32 -lgcc
 
 # recompile every symbol of the exe, build with the host
-$(B)/%.native: $(B)/%.exe $(B)/host.o $(HOST_SRCS:%=$(B)/h/%.o) config.py mkcsv.py $(RT)/tools/recomp.py $(RT)/runtime/runtime.h $(RT)/runtime/runtime_fp.h $(RT)/runtime/runtime_simd.h
+$(B)/%.native: $(B)/%.exe $(B)/host.o $(HOST_SRCS:%=$(B)/h/%.o) config.py mkcsv.py $(RT)/recomp/recomp.py $(RT)/runtime/runtime.h $(RT)/runtime/runtime_fp.h $(RT)/runtime/runtime_simd.h
 	@rm -rf $(B)/$*_gen && mkdir -p $(B)/$*_gen
 	$(NM) -S --defined-only $< | python3 -I mkcsv.py > $(B)/$*.csv
 	CONF_EXE=$< CONF_CSV=$(B)/$*.csv \
 	CONF_SETJMP=$$($(NM) $< | awk '$$3=="_my_setjmp"{print $$1}') CONF_LONGJMP=$$($(NM) $< | awk '$$3=="_my_longjmp"{print $$1}') \
-	RECOMP_ROOT=$(CURDIR)/../.. python3 -I $(RT)/tools/recomp.py --config config.py --functions all --split 400 --out $(B)/$*_gen > $(B)/$*.recomp.log
+	RECOMP_ROOT=$(CURDIR)/../.. python3 -I $(RT)/recomp/recomp.py --config config.py --functions all --split 400 --out $(B)/$*_gen > $(B)/$*.recomp.log
 	for f in $(B)/$*_gen/*.c; do gcc -std=c11 -O1 -w -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks $(FLAGS) -c -o $${f%.c}.o $$f & done; wait
 	g++ -o $@ $(B)/host.o $(HOST_SRCS:%=$(B)/h/%.o) $(B)/$*_gen/*.o -pthread
 
