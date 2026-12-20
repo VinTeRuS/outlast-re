@@ -604,9 +604,13 @@ int main(int argc, char** argv) {
     // HONOR/HUAWEI compositors scale such buffers twice (only the top-left part of the frame is shown), so skip it there.
     char hw_mfr[PROP_VALUE_MAX] = "";
     __system_property_get("ro.product.manufacturer", hw_mfr);
-    const bool bad_scaler = strcasecmp(hw_mfr, "HONOR") == 0 || strcasecmp(hw_mfr, "HUAWEI") == 0;
+    // DXVK 1.9/1.10 size their swap chain from the surface (the screen), not the buffers: the display then shows only
+    // the buffer-sized top-left part of each frame, magnified (outlast-re #17).
+    const bool legacy_dxvk = getenv("OUTLASTRE_DXVK19") || getenv("OUTLASTRE_DXVK110");
+    const bool bad_scaler = strcasecmp(hw_mfr, "HONOR") == 0 || strcasecmp(hw_mfr, "HUAWEI") == 0 || legacy_dxvk;
     if (bad_scaler && SettingInt("hw_scale", 1))
-        Log("window buffers: kept at the screen size on %s (its display scales them wrongly, outlast-re #10)", hw_mfr);
+        Log("window buffers: kept at the screen size (%s, its scaling shows the top-left part only, outlast-re #10/#17)",
+            legacy_dxvk ? "DXVK 1.x" : hw_mfr);
     if (!bad_scaler && SettingInt("hw_scale", 1)) {
         int rw, rh;
         ClientSize(&rw, &rh);
