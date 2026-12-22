@@ -117,15 +117,18 @@ bool DxvkLegacy() { return Dxvk110() || Dxvk19(); }
 bool g_dxvk110_pending = false;
 bool g_dxvk19_pending = false;
 
+void MarkLegacyDxvk() {
+    if (!DxvkLegacy()) return;
+    Log("vulkan: DXVK %s (Vulkan 1.1 build)", Dxvk110() ? "1.10.3" : "1.9.2");
+    (Dxvk110() ? g_dxvk110_pending : g_dxvk19_pending) = true;
+}
+
 void LogSystemDevice() {
     std::string device;
     uint32_t api = SystemDriverApi(device);
     // main.cpp: less host memory for DXVK on Qualcomm's own driver, whatever route led to it
     if (access("/dev/kgsl-3d0", F_OK) == 0) setenv("OUTLASTRE_QCOM_SYSTEM", "1", 1);
-    if (DxvkLegacy()) {
-        Log("vulkan: DXVK %s (Vulkan 1.1 build)", Dxvk110() ? "1.10.3" : "1.9.2");
-        (Dxvk110() ? g_dxvk110_pending : g_dxvk19_pending) = true;
-    }
+    MarkLegacyDxvk();
     if (!device.empty() && api < (DxvkLegacy() ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3)) {
         LogSystemExtensions();
         const bool adreno = access("/dev/kgsl-3d0", F_OK) == 0;
@@ -366,12 +369,28 @@ void SelectVulkanDriver() {
     }
     PFN_vkGetInstanceProcAddr gipa = nullptr;
     std::string device;
+    uint32_t custom_api = 0;
     for (const Driver& d : drivers) {
         if (!TurnipWorksInChild(d)) continue;
         std::string report;
-        gipa = LoadTurnip(d, device, report);
+        // the user's driver may have only Vulkan 1.1/1.2: it runs the DXVK 1.x builds (GameActivity picks them)
+        gipa = LoadTurnip(d, device, report, d.custom && DxvkLegacy() ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3,
+                          d.custom ? &custom_api : nullptr);
         Log("vulkan: %s (%s)", report.c_str(), d.custom ? "the user's driver" : d.file.c_str());
         break;  // a second driver in this process after a failed load is not worth the risk
+    }
+    // GameActivity reads this at the next start to choose the DXVK build (before this code runs there is no way to know)
+    if (custom && custom_api) {
+        if (FILE* f = fopen("custom_driver_api", "w")) {
+            fprintf(f, "%u\n", custom_api);
+            fclose(f);
+        }
+    }
+    if (!gipa && custom_api && custom_api < VK_API_VERSION_1_3 && !DxvkLegacy()) {
+        const std::string msg = "The custom GPU driver offers Vulkan " + std::to_string(VK_API_VERSION_MAJOR(custom_api)) +
+                                "." + std::to_string(VK_API_VERSION_MINOR(custom_api)) +
+                                " only. The game has noted that and will use its Vulkan 1.1 renderer: start it again.";
+        StartupFailure(msg.c_str());
     }
     if (!gipa) {
         Log("vulkan: no usable Turnip, using the system driver");
@@ -382,6 +401,7 @@ void SelectVulkanDriver() {
     snprintf(hex, sizeof(hex), "%llx", (unsigned long long)reinterpret_cast<uintptr_t>(gipa));
     setenv("DXVK_VK_GIPA", hex, 1);
     Log("vulkan: using %s", device.c_str());
+    MarkLegacyDxvk();
     g_turnip_pending = true;
 }
 
