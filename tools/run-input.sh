@@ -9,7 +9,7 @@ MESA_VK_WSI_DEBUG=sw SDL_AUDIODRIVER=dummy timeout -s KILL "$T" nice -n 19 xvfb-
 "$ROOT"/build/native/outlast-native ~/outlast-re-data/game > run.out 2>&1
 python3 - <<'P'
 from PIL import Image
-import glob, os
-for f in sorted(glob.glob(os.path.expanduser('~/outlast-re-data/native_run/shot_*.ppm'))):
+import glob
+for f in sorted(glob.glob('shot_*.ppm')):  # the cwd is RUN_DIR
     Image.open(f).save(f.replace('.ppm','.png')); print(f.replace('.ppm','.png'))
 P
