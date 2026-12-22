@@ -4,7 +4,8 @@
 // the one place an app may run programs from.
 //
 // Usage: libturnipprobe.so <hook dir> <driver dir> <driver file> <custom 0|1>
-// Prints one report line; exits 0 if the driver drives the GPU with Vulkan 1.3, 3 if not.
+// Prints one report line; exits 0 if the driver drives the GPU, 3 if not. A custom driver may offer only Vulkan 1.1+
+// (the game then uses DXVK 1.x); the version check against the DXVK in use is made in the game.
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -18,7 +19,7 @@ int main(int argc, char** argv) {
     }
     native::Driver d{argv[1], argv[2], argv[3], strcmp(argv[4], "1") == 0};
     std::string device, report;
-    bool ok = native::LoadTurnip(d, device, report) != nullptr;
+    bool ok = native::LoadTurnip(d, device, report, d.custom ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3) != nullptr;
     fputs(report.c_str(), stdout);
     fflush(stdout);
     return ok ? 0 : 3;

@@ -37,7 +37,7 @@ public class GameActivity extends SDLActivity {
      * (DXVK 1.10.3) or libdxvk_d3d9_19.so (DXVK 1.9.2) is loaded instead; both are Vulkan 1.1 builds with the soname
      * libdxvk_d3d9.so, so libmain links to whichever is loaded. 1.10 comes first, 1.9 is the fallback after a 1.10 run
      * that crashed before frame 300 (dxvk110_failed, see vulkan_driver.cpp). Not on Adreno, where the bundled Turnip
-     * brings Vulkan 1.3, nor with the user's own driver (PanVK, Turnip) from the launcher.
+     * brings Vulkan 1.3, nor with the user's own driver (PanVK, Turnip) from the launcher, unless that reports less than Vulkan 1.3.
      */
     private String dxvkLibrary() {
         java.io.File libs = new java.io.File(getApplicationInfo().nativeLibraryDir);
@@ -52,7 +52,8 @@ public class GameActivity extends SDLActivity {
         boolean f19 = forced.equals("19") || forced.equals("1.9");
         // vulkan_driver.cpp leaves dxvk19_auto where ARM's driver is r38 or older (DXVK 2.x draws garbage there)
         boolean oldArm = ext != null && new java.io.File(ext, "dxvk19_auto").exists();
-        if (!f110 && !f19 && !(oldArm && Os.getenv("OUTLASTRE_CUSTOM_DRIVER") == null)) {
+        boolean customLow = customDriverBelow13(ext);
+        if (!f110 && !f19 && !customLow && !(oldArm && Os.getenv("OUTLASTRE_CUSTOM_DRIVER") == null)) {
             // Adreno: Turnip brings Vulkan 1.3, unless it failed on this GPU (Adreno 5xx: Qualcomm's own 1.1 driver only)
             boolean turnipFailed = ext != null && new java.io.File(ext, "turnip_failed").exists();
             if ((new java.io.File("/dev/kgsl-3d0").exists() && !turnipFailed) || Os.getenv("OUTLASTRE_CUSTOM_DRIVER") != null) return "dxvk_d3d9";
@@ -64,7 +65,7 @@ public class GameActivity extends SDLActivity {
             }
         }
         // Vulkan 1.1-only drivers (Mali r2x, e.g. Kirin 820E): DXVK 1.10 crashes in vkCreateGraphicsPipelines, so 1.9 first
-        boolean vk11only = !getPackageManager().hasSystemFeature(
+        boolean vk11only = !customLow && !getPackageManager().hasSystemFeature(
                 android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x402000);
         boolean failed110 = (ext != null && new java.io.File(ext, "dxvk110_failed").exists()) || (vk11only && !f110);
         boolean use110 = has110 && !f19 && (f110 || !failed110 || !has19);
@@ -75,6 +76,23 @@ public class GameActivity extends SDLActivity {
             return "dxvk_d3d9";
         }
         return use110 ? "dxvk_d3d9_110" : "dxvk_d3d9_19";
+    }
+
+    /**
+     * True when the user's driver reported Vulkan below 1.3 at an earlier start (vulkan_driver.cpp writes
+     * custom_driver_api, the raw apiVersion): such a driver can only run DXVK 1.x. A marker older than the driver file
+     * belongs to a replaced driver and is ignored; with no marker yet the first start finds out and asks to restart.
+     */
+    private static boolean customDriverBelow13(java.io.File ext) {
+        String driver = Os.getenv("OUTLASTRE_CUSTOM_DRIVER");
+        if (driver == null || ext == null) return false;
+        java.io.File marker = new java.io.File(ext, "custom_driver_api");
+        if (!marker.exists() || marker.lastModified() < new java.io.File(driver).lastModified()) return false;
+        try (BufferedReader r = new BufferedReader(new FileReader(marker))) {
+            return ((Long.parseLong(r.readLine().trim()) >> 12) & 0x3ff) < 3;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     /**

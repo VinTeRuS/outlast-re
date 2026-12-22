@@ -78,7 +78,9 @@ struct Driver {
     bool custom;  // the user's own driver: any device name is accepted (it may be a Qualcomm build)
 };
 
-inline PFN_vkGetInstanceProcAddr LoadTurnip(const Driver& d, std::string& device, std::string& report) {
+// min_api: 1.3 for DXVK 2.x, 1.1 for the DXVK 1.x builds; api_out gets the driver's version even when it is rejected.
+inline PFN_vkGetInstanceProcAddr LoadTurnip(const Driver& d, std::string& device, std::string& report,
+                                            uint32_t min_api = VK_API_VERSION_1_3, uint32_t* api_out = nullptr) {
     // adrenotools joins the directory and the file name as is, so the directories need the trailing slash.
     void* lib = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, nullptr, d.hook_dir.c_str(),
                                            d.dir.c_str(), d.file.c_str(), nullptr, nullptr);
@@ -95,15 +97,16 @@ inline PFN_vkGetInstanceProcAddr LoadTurnip(const Driver& d, std::string& device
     uint32_t api = 0;
     VkDriverId id{};
     device = ProbeDevice(gipa, d.file.c_str(), report, &api, &id);
+    if (api_out) *api_out = device.empty() ? 0 : api;
     // The user's driver on a Mali (e.g. PanVK): if it did not load, adrenotools falls back to ARM's own driver.
     if (d.custom && id == VK_DRIVER_ID_ARM_PROPRIETARY) {
         report += " (ARM's system driver answered: the custom driver did not load)";
         device.clear();
         return nullptr;
     }
-    // DXVK needs Vulkan 1.3; Turnip 26.2 offers only 1.0 on an Adreno 610, where 26.3 runs the game.
-    if (!device.empty() && api < VK_API_VERSION_1_3) {
-        report += " (needs Vulkan 1.3)";
+    // DXVK 2.x needs Vulkan 1.3; Turnip 26.2 offers only 1.0 on an Adreno 610, where 26.3 runs the game.
+    if (!device.empty() && api < min_api) {
+        report += min_api >= VK_API_VERSION_1_3 ? " (needs Vulkan 1.3)" : " (needs Vulkan 1.1)";
         device.clear();
         return nullptr;
     }
