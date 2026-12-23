@@ -70,6 +70,7 @@ char g_device_line[512] = "crash: device unknown";
 
 [[noreturn]] void StartupFailure(const char* what);
 
+void ScriptLogLine(const char* line);  // user32.cpp
 void Log(const char* fmt, ...) {
     char buf[2304];
     va_list ap;
@@ -87,6 +88,7 @@ void Log(const char* fmt, ...) {
         fprintf(g_log, "%s\n", buf);
         fflush(g_log);
     }
+    ScriptLogLine(buf);
     if (!strncmp(buf, "ue3:", 4)) {
         g_ue3_ring.Add(buf);
     } else if (strstr(buf, "xception") || strstr(buf, "what():") || strstr(buf, "thrown text")) {

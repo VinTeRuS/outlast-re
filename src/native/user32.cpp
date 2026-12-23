@@ -181,11 +181,16 @@ bool IgnoreFocus() {
 
 // OUTLASTRE_INPUT="<frame>:<SDL key name>,<frame>:click:<x>,<y>,...": scripted input for tests. A key is held for 5
 // frames; a click goes to client coordinates (left button down and up on consecutive frames).
+// "wait:<text>" pauses the script until a log line contains <text>; the frames after it count from that moment.
 struct Scripted {
     uint64_t frame;
     SDL_Scancode key;
     int x, y;  // click when key == SDL_SCANCODE_UNKNOWN
+    std::string wait;  // non-empty: a wait entry
 };
+std::mutex g_wait_mutex;
+std::string g_wait_text;  // the wait being watched for, empty when none
+bool g_wait_hit = false;
 std::vector<Scripted> LoadScript() {
     std::vector<Scripted> out;
     const char* spec = getenv("OUTLASTRE_INPUT");
@@ -196,7 +201,11 @@ std::vector<Scripted> LoadScript() {
         size_t colon = all.find(':', pos);
         if (colon == std::string::npos) break;
         uint64_t frame = strtoull(all.c_str() + pos, nullptr, 10);
-        if (all.compare(colon + 1, 6, "click:") == 0) {
+        if (all.compare(pos, 5, "wait:") == 0) {
+            size_t comma = all.find(',', pos);
+            out.push_back({0, SDL_SCANCODE_UNKNOWN, 0, 0, all.substr(pos + 5, comma == std::string::npos ? std::string::npos : comma - pos - 5)});
+            pos = comma == std::string::npos ? all.size() : comma + 1;
+        } else if (all.compare(colon + 1, 6, "click:") == 0) {
             int x = 0, y = 0;
             sscanf(all.c_str() + colon + 7, "%d,%d", &x, &y);
             out.push_back({frame, SDL_SCANCODE_UNKNOWN, x, y});
@@ -214,6 +223,13 @@ std::vector<Scripted> LoadScript() {
 // While a scripted click runs, the cursor and the left button read back as the script sets them (GetCursorPos,
 // GetAsyncKeyState), not from the real mouse.
 struct { bool active = false, down = false; int x = 0, y = 0; } g_script_mouse;
+}  // namespace
+// Called by Log() for every line: releases a pending wait entry.
+void ScriptLogLine(const char* line) {
+    std::lock_guard<std::mutex> lock(g_wait_mutex);
+    if (!g_wait_text.empty() && strstr(line, g_wait_text.c_str())) g_wait_hit = true;
+}
+namespace {
 void RunScript() {
     static std::vector<Scripted> script = LoadScript();
     static uint64_t last = ~0ull;
@@ -224,10 +240,29 @@ void RunScript() {
     last = frame;
     // Each step fires once, at the first message pump at or after its frame: the game does not pump every frame.
     static std::vector<int> done(script.size(), 0);
+    static uint64_t base = 0;  // frame of the last wait that matched; entry frames count from here
     for (size_t k = 0; k < script.size(); ++k) {
         const Scripted& s = script[k];
-        if (frame < s.frame) continue;
-        const uint64_t t = frame - s.frame;
+        if (!s.wait.empty()) {
+            if (done[k] == 2) continue;
+            // Watch only once everything before it has finished, so a line logged earlier does not count.
+            for (size_t j = 0; j < k; ++j)
+                if (done[j] != 2 && done[j] != 4) return;
+            // Log() takes g_wait_mutex through ScriptLogLine, so log outside it (and before arming: the line quotes the text).
+            if (done[k] == 0) {
+                Log("script: frame %llu waiting for '%s'", (unsigned long long)frame, s.wait.c_str());
+                std::lock_guard<std::mutex> lock(g_wait_mutex);
+                g_wait_text = s.wait, g_wait_hit = false, done[k] = 1;
+            } else {
+                bool hit;
+                { std::lock_guard<std::mutex> lock(g_wait_mutex); hit = g_wait_hit; if (hit) g_wait_text.clear(); }
+                if (hit) base = frame, done[k] = 2, Log("script: frame %llu wait matched", (unsigned long long)frame);
+            }
+            if (done[k] != 2) return;  // later entries are blocked
+            continue;
+        }
+        if (frame < base + s.frame) continue;
+        const uint64_t t = frame - base - s.frame;
         if (s.key != SDL_SCANCODE_UNKNOWN) {
             if (done[k] == 0) InjectKey(s.key, true), done[k] = 1, Log("script: frame %llu key %d down", (unsigned long long)frame, int(s.key));
             else if (done[k] == 1 && t >= 5) InjectKey(s.key, false), done[k] = 2;
