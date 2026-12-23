@@ -1,6 +1,9 @@
 #!/bin/sh
 # Headless run with scripted input and screenshots: run-input.sh SECS "INPUT" "SHOT_FRAMES"
-# INPUT = "<frame>:<SDL key name>,<frame>:click:<x>,<y>,..." (user32.cpp), shots land in native_run/shot_<frame>.png
+# INPUT = "<frame>:<SDL key name>,<frame>:click:<x>,<y>,wait:<text>,..." (user32.cpp), shots land in $RUN_DIR/shot_<frame>.png
+#   Frames are absolute until a "wait:<text>" entry: the script then pauses (after the entries before it finished) until a
+#   line containing <text> (no commas) is logged, and the frames after it count from that moment ("+60:Return").
+#   Example: "wait:ActivateLevel dlc_mainmenugame,+100:Down,+160:Return"  (shot frames stay absolute)
 T=${1:-120}; ROOT=$(cd "$(dirname "$0")/.." && pwd)
 RUN_DIR=${RUN_DIR:-$HOME/outlast-re-data/native_run}; mkdir -p "$RUN_DIR"; cd "$RUN_DIR" || exit 1  # one per parallel worker
 rm -f shot_*.ppm shot_*.png
