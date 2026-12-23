@@ -1932,7 +1932,10 @@ M(IDirect3DTexture9, LockRect) {
 #else
     static const uint32_t every = uint32_t(std::max(1, SettingInt("plane_upload_every", 1)));
 #endif
-    if (plane && every > 1) {
+    // The DLC's movies lock their planes with DISCARD themselves: the same throttle applies to them (outlast-re DLC
+    // ran its four movies' uploads every frame where the main game uploads every third).
+    const bool video_plane = !rect && desc.Format == D3DFMT_L8 && desc.Pool == D3DPOOL_MANAGED && !(flags & D3DLOCK_READONLY);
+    if (video_plane && every > 1) {
         std::lock_guard<std::recursive_mutex> lock(g_mutex);
         PlaneLocks& p = g_plane_locks[{t, level}];
         const uint64_t f = g_frames.load(std::memory_order_relaxed);
