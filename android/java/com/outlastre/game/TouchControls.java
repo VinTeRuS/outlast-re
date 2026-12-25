@@ -192,7 +192,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         new Setting("Захват мыши", "mouse_capture", new String[] {"Выкл", "Вкл"}, new int[] {0, 1}, false),
         // GameActivity.dxvkLibrary reads it from outlastre.ini at start (0 auto, 110 = DXVK 1.10.3, 19 = DXVK 1.9.2, 2 = DXVK 2.x)
         new Setting("Рендер", "dxvk_version", new String[] {"Авто", "Для старых GPU (1.10)", "Для старых GPU (1.9)", "Стандартный"}, new int[] {0, 110, 19, 2}, true),
-        // not stored: shows and changes the user's driver file (GameActivity.customDriver / pickDriver)
+        // shows the user's driver file (GameActivity.customDriver / pickDriver); stored 0 = built-in although there is one
         new Setting("GPU-драйвер", "gpu_driver", new String[] {"Встроенный", "Свой"}, new int[] {0, 1}, false),
         // fixed: the stick stays where the layout puts it and is taken by a touch on or near it
         new Setting("Стик", "ui_stick_fixed", new String[] {"Плавающий", "Фиксированный"}, new int[] {0, 1}, false),
@@ -329,6 +329,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // stick
     private float stickHomeX, stickHomeY, stickX, stickY, stickR, knobX, knobY;
     private int stickPointer = -1;
+    private float drawnKnobX, drawnKnobY;  // the knob as it was last drawn
     private final boolean[] dirDown = new boolean[4];  // W A S D
     private boolean stickRun, runButtonHeld, shiftDown;  // Shift comes from the rim of the stick or SPRINT
     private static final int[] DIR_KEYS = {KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_D};
@@ -840,8 +841,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         int id = e.getPointerId(index);
         float x = e.getX(index), y = e.getY(index);
         if (panelOpen) {
-            if (action == MotionEvent.ACTION_UP) panelTap(x, y);
-            invalidate();
+            if (action == MotionEvent.ACTION_UP) {  // nothing in the panel follows a moving finger
+                panelTap(x, y);
+                invalidate();
+            }
             return true;
         }
         if (editing) {
@@ -948,12 +951,17 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             default:
                 break;
         }
-        invalidate();
+        // A redraw costs the UI and render threads milliseconds of CPU. A moving finger changes nothing visible but
+        // the stick's knob: not for camera drags or a thumb's tremble.
+        if (action != MotionEvent.ACTION_MOVE || Math.abs(knobX - drawnKnobX) >= 1 || Math.abs(knobY - drawnKnobY) >= 1) {
+            invalidate();
+        }
         return true;
     }
 
     /** GameActivity: a driver file was picked; it is used after a restart. */
     void driverChanged() {
+        prefs.edit().putInt("gpu_driver", 1).apply();  // a picked file is the one to use
         restartNeeded = true;
         invalidate();
     }
@@ -991,15 +999,17 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             int delta = leftArrows.get(i).contains(x, y) ? -1 : rightArrows.get(i).contains(x, y) ? 1 : 0;
             if (delta == 0) continue;
             Setting s = settings[i];
-            if (i == GPU_DRIVER) {  // either arrow: load a driver, or go back to the built-in ones
+            // no driver file: either arrow loads one; Built-in: either arrow back to the user's; Own: left arrow to
+            // Built-in (the file stays), right arrow loads another file
+            if (i == GPU_DRIVER) {
                 buzz();
                 if (!(getContext() instanceof GameActivity)) return;
                 GameActivity a = (GameActivity) getContext();
-                java.io.File d = a.customDriver();
-                if (d == null) {
+                boolean own = s.index == 1;  // set by the drawing code
+                if (a.customDriver() == null || (own && delta > 0)) {
                     a.pickDriver();
                 } else {
-                    d.delete();
+                    prefs.edit().putInt(s.key, own ? 0 : 1).apply();  // SetupActivity reads it at start
                     restartNeeded = true;
                 }
                 return;
@@ -1225,6 +1235,8 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     }
 
     private void drawStick(Canvas c) {
+        drawnKnobX = knobX;
+        drawnKnobY = knobY;
         blitCentered(c, cached("stick:" + stickR, stickR + 12 * density, this::paintStickBase), stickX, stickY);
         final boolean held = stickPointer >= 0;
         blitCentered(c, cached("knob:" + held + stickR, stickR * 0.5f + 4 * density,
@@ -1396,7 +1408,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             rightArrows.add(new RectF());
         }
         java.io.File driver = getContext() instanceof GameActivity ? ((GameActivity) getContext()).customDriver() : null;
-        settings[GPU_DRIVER].index = driver == null ? 0 : 1;
+        settings[GPU_DRIVER].index = driver == null || prefs.getInt("gpu_driver", 1) == 0 ? 0 : 1;
         text.setTextSize(Math.min(16 * density, rowH * 0.42f));
         for (int k = 0; k < shown.length; k++) {
             int i = shown[k];

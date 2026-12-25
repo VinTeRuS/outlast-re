@@ -137,7 +137,7 @@ void LogSystemDevice() {
         snprintf(msg, sizeof(msg),
                  "The GPU driver of this phone (%s) supports Vulkan %u.%u, and the game needs Vulkan %s. %s",
                  device.c_str(), VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), DxvkLegacy() ? "1.1" : "1.3",
-                 custom   ? "The custom GPU driver did not work either (remove it in the launcher's GPU driver screen)."
+                 custom   ? "The custom GPU driver did not work either (switch GPU driver to Built-in in the settings)."
                  : adreno ? "The bundled Turnip driver did not work on this GPU either."
                           : "A system update may bring a newer driver, or load a custom one (PanVK) in the launcher.");
         StartupFailure(msg);
