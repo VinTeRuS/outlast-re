@@ -105,7 +105,23 @@ public class SetupActivity extends Activity {
         // The engine enters this DLC package at startup; a partial copy of the DLC folder crashes it.
         String dlc = "OLGame/CookedPCConsoleDLC/DLC_Intro_Persistent.upk";
         if (find(dir, "OLGame/CookedPCConsoleDLC") != null && find(dir, dlc) == null) out.add(dlc);
+        // The engine refuses a shader source that does not start with version 1 (a broken copy), naming no path.
+        File shaders = find(dir, "Engine/Shaders/Binaries");
+        File[] bins = shaders == null ? null : shaders.listFiles((d, n) -> n.toLowerCase(java.util.Locale.ROOT).endsWith(".bin"));
+        if (bins != null) {
+            for (File bin : bins) {
+                if (!startsWithOne(bin)) out.add("Engine/Shaders/Binaries/" + bin.getName() + " (damaged, copy it again)");
+            }
+        }
         return out;
+    }
+
+    private static boolean startsWithOne(File f) {
+        try (InputStream in = new FileInputStream(f)) {
+            return in.read() == 1 && in.read() == 0 && in.read() == 0 && in.read() == 0;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     private void check() {
@@ -164,6 +180,8 @@ public class SetupActivity extends Activity {
             dest.delete();
             return null;
         }
+        // switched to built-in in the settings panel: the file and its copy stay for switching back
+        if (getSharedPreferences("controls", MODE_PRIVATE).getInt("gpu_driver", 1) == 0) return null;
         File src = found[0];
         if (dest.exists() && dest.length() == src.length() && dest.lastModified() >= src.lastModified()) return dest;
         dest.getParentFile().mkdirs();

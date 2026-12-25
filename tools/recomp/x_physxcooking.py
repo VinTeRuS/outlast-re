@@ -11,3 +11,4 @@ JUMP_TABLES = {}
 NATIVE_ALWAYS = True
 NATIVE_OVERRIDES = {0x10005dd0, 0x1000a389, 0x1000b7b0}  # memcpy/memmove: host memmove (game_imports.cpp)
 TRACE_HOOKS = True
+ICACHE = True

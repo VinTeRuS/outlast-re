@@ -42,6 +42,7 @@
 
 #include "win.h"
 #include "dxt.h"
+#include "dxt_astc.h"
 
 void PinToBigCores();  // main.cpp
 void PinDxvkThreads();  // main.cpp
@@ -621,18 +622,23 @@ void LockRectCommon(Ctx* c, void* object, uint32_t sub, HRESULT hr, const D3DLOC
 //     guest's top levels go to a scratch buffer and are dropped. Halves texture resolution per level, quarters
 //     memory and bandwidth.
 //   - DXT decoding (setting decode_dxt, automatic when the GPU has no BC formats, e.g. Mali): DXT1/3/5 textures are
-//     created as A8R8G8B8 and decoded on unlock.
+//     created as A8R8G8B8 and decoded on unlock. Where the host DXVK and GPU take ASTC (format AS44, setting
+//     decode_astc), DXT1 is transcoded to ASTC 4x4 instead (dxt_astc.h): a quarter of the memory, same picture. DXT5
+//     stays decoded: its alpha and colour together (normal maps) lose too much, and UE3 streams mips, so the content
+//     is not known when the texture is created.
 struct TexAdapt {
     D3DFORMAT format;   // what the guest asked for
     UINT width, height;
     UINT skip;          // guest level L is host level L - skip; levels below skip are dropped
     bool decode;        // host texture is decode_format, guest writes DXT blocks
-    D3DFORMAT decode_format;  // A8R8G8B8, or A1R5G5B5 for DXT1 (half the memory, keeps its 1-bit alpha)
+    D3DFORMAT decode_format;  // A8R8G8B8; ASTC or A1R5G5B5 for DXT1 (both keep its 1-bit alpha)
 };
 std::unordered_map<void*, TexAdapt> g_adapt;  // host texture -> adaptation, only for adapted textures
 int g_skip_mips = -1;                          // resolved on first texture
 UINT g_skip_min_size = 512;                    // only textures at least this large (larger side) lose levels
 bool g_decode_dxt = false;
+constexpr D3DFORMAT kAstc = D3DFORMAT(MAKEFOURCC('A', 'S', '4', '4'));
+bool g_astc = false;
 bool g_decode_16bit = false;  // decode_16bit: DXT1 -> A1R5G5B5 (half the memory, but breaks models: off by default)
 
 bool IsDxt(D3DFORMAT f) {
@@ -704,7 +710,10 @@ TexAdapt PlanTexture(UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format)
         a.skip = skip;
     }
     a.decode = plain && g_decode_dxt && IsDxt(format);
-    if (a.decode && g_decode_16bit && format == D3DFMT_DXT1) a.decode_format = D3DFMT_A1R5G5B5;
+    if (a.decode && format == D3DFMT_DXT1) {
+        if (g_astc) a.decode_format = kAstc;
+        else if (g_decode_16bit) a.decode_format = D3DFMT_A1R5G5B5;
+    }
     // Statistics: GPU memory of the top level as the guest asked for it and as created.
     static uint64_t count = 0, reduced = 0, decoded = 0, guest_bytes = 0, host_bytes = 0;
     UINT bb = BlockBytes(format);
@@ -713,7 +722,7 @@ TexAdapt PlanTexture(UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT format)
         uint64_t g = IsDxt(format) ? px * bb / 16 : px * bb;
         uint64_t hpx = px >> (2 * a.skip);
         guest_bytes += g;
-        host_bytes += a.decode ? hpx * (a.decode_format == D3DFMT_A1R5G5B5 ? 2 : 4) : g >> (2 * a.skip);
+        host_bytes += a.decode ? hpx * (a.decode_format == kAstc ? 1 : a.decode_format == D3DFMT_A1R5G5B5 ? 2 : 4) : g >> (2 * a.skip);
     }
     ++count;
     reduced += a.skip != 0;
@@ -782,7 +791,8 @@ void DecodeDxt(D3DFORMAT f, const uint8_t* src, UINT pitch, UINT w, UINT h, uint
 #else
     static const int threads = SettingInt("decode_threads", 0);
 #endif
-    if (!fast || dst_format == D3DFMT_A1R5G5B5) {
+    const bool astc = dst_format == kAstc;  // DXT1 only (PlanTexture)
+    if (!astc && (!fast || dst_format == D3DFMT_A1R5G5B5)) {
         dxt::DecodeRef(mode, src, pitch, w, h, dst, dst_pitch, dst_format == D3DFMT_A1R5G5B5);
         return;
     }
@@ -791,11 +801,14 @@ void DecodeDxt(D3DFORMAT f, const uint8_t* src, UINT pitch, UINT w, UINT h, uint
         static DecodePool pool(threads);
         const int parts = threads + 1;
         pool.Run(parts, [&](int i) {
-            dxt::DecodeRows(mode, src, pitch, w, h, dst, dst_pitch, UINT(uint64_t(bh) * i / parts), UINT(uint64_t(bh) * (i + 1) / parts));
+            const UINT first = UINT(uint64_t(bh) * i / parts), last = UINT(uint64_t(bh) * (i + 1) / parts);
+            if (astc) dxt_astc::Rows<1>(src + first * pitch, pitch, w, (last - first) * 4, dst + size_t(first) * dst_pitch, dst_pitch);
+            else dxt::DecodeRows(mode, src, pitch, w, h, dst, dst_pitch, first, last);
         });
         return;
     }
-    dxt::Decode(mode, src, pitch, w, h, dst, dst_pitch);
+    if (astc) dxt_astc::Rows<1>(src, pitch, w, h, dst, dst_pitch);
+    else dxt::Decode(mode, src, pitch, w, h, dst, dst_pitch);
 }
 
 // ---- locks of adapted textures ----
@@ -945,8 +958,11 @@ void x_Direct3DCreate9(Ctx* c) {
 #else
         g_decode_16bit = a1r5 && SettingInt("decode_16bit", 0) != 0;
 #endif
+        // Fails with a DXVK without AS44 (the 1.x fallbacks) and on GPUs without ASTC: DXT1 is then decoded as before.
+        g_astc = g_decode_dxt && SettingInt("decode_astc", 1) != 0 &&
+                 SUCCEEDED(d3d->CheckDeviceFormat(0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, 0, D3DRTYPE_TEXTURE, kAstc));
         Log("GPU BC (DXT) textures: %s, decoding %s%s", bc ? "supported" : "not supported", g_decode_dxt ? "on" : "off",
-            g_decode_dxt && g_decode_16bit ? " (DXT1 as 16-bit)" : "");
+            g_astc ? " (DXT1 as ASTC)" : g_decode_dxt && g_decode_16bit ? " (DXT1 as 16-bit)" : "");
     }
     Return(c, Wrap(d3d), 1);
 }

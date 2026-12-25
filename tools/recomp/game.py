@@ -1,5 +1,5 @@
-# Recompiler settings for Outlast (GOG 1.0a, OLGame.exe; sha256 in re/target.sha256), read by third_party/x86recomp.
-# Helper addresses from third_party/x86recomp/tools/find_helpers.py.
+# Recompiler settings for Outlast (GOG 1.0a, OLGame.exe; sha256 in re/target.sha256), read by third_party/recompkit.
+# Helper addresses from third_party/recompkit/tools/find_helpers.py.
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -17,5 +17,6 @@ NATIVE_ALWAYS = True
 NATIVE_OVERRIDES = {0x011176b0, 0x01116f60, 0x010fa3c0, 0x011035c0, 0x010c2360, 0x010c28e0,  # FMOD DSP: src/native/hot_dsp.h
                     0x01123b20}  # lzo1x_decompress_safe: src/native/hot_lzo.cpp
 TRACE_HOOKS = True
+ICACHE = True
 PRE_HOOKS = {0xff2550: "Hook_ApplySystemSettings"}  # Outlast video settings apply: our render size (game_imports.cpp)
 GATE_HOOKS = {}
