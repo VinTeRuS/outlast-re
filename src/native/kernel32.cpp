@@ -874,6 +874,9 @@ K(CreateThread) {
     uint32_t handle = NewHandle(t);
     std::atomic<uint32_t> id{0};
     std::thread([t, stack, start, param, &id]() {
+        char name[16];  // the perf log sums CPU time by thread name: unnamed ones all carry the creator's
+        snprintf(name, sizeof name, "g-%08x", start);
+        pthread_setname_np(pthread_self(), name);
         GuestThread* g = AttachThread(stack);
         tl_thread = t;
         t->host_tid = int(gettid());
@@ -994,8 +997,20 @@ K(ExitThread) {
 }
 K(Sleep) {
     uint32_t ms = Arg(c, 0);
-    if (ms == 0) std::this_thread::yield();
-    else std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    if (ms == 0) {
+        // UE3 waits for the render thread with PeekMessage + Sleep(0) in a loop: a few yields for the short waits, then
+        // naps, or the wait keeps a big core at full clock (heat) for nothing.
+        using Clock = std::chrono::steady_clock;
+        thread_local Clock::time_point last;
+        thread_local uint32_t streak = 0;
+        const auto now = Clock::now();
+        streak = now - last < std::chrono::microseconds(500) ? streak + 1 : 0;
+        if (streak < 16) std::this_thread::yield();
+        else std::this_thread::sleep_for(std::chrono::microseconds(50));
+        last = Clock::now();
+    } else {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    }
     Return(c, 0, 1);
 }
 // ---- TLS ----

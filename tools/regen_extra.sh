@@ -7,7 +7,7 @@ one() {
   i=$1; b=$(sed -n 's/.*code at \(0x[0-9a-f]*\).*/\1/p' tools/recomp/x_$i.py)
   T=${TMPDIR:-/tmp}/ol_${i}_old; rm -rf "$T"; mkdir -p build/recomp/$i; cp -a build/recomp/$i "$T"; rm -f build/recomp/$i/*.c
   RECOMP_CONFIG=tools/recomp/x_$i.py python3 -I third_party/recompkit/recomp/data_entries.py > build/recomp_$i.entries.log 2>&1
-  X87_EXITS_FILE=build/recomp/x87_exits_$i.json python3 -I third_party/recompkit/recomp/recomp.py --config tools/recomp/x_$i.py \
+  X87_EXITS_FILE=build/recomp/x87_exits_$i.json python3 -I third_party/recompkit/recomp/recomp.py --guard-disp --no-ret-target --config tools/recomp/x_$i.py \
     --functions all --split 400 --base $b --out build/recomp/$i > build/recomp_$i.log 2>&1 || echo "FAILED $i"
   n=0; for f in build/recomp/$i/*.c; do x=$(basename $f); if cmp -s $f $T/$x; then touch -r $T/$x $f; else n=$((n+1)); fi; done
   echo "$i: changed $n of $(ls build/recomp/$i/*.c | wc -l)"; rm -rf "$T"

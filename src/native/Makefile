@@ -41,8 +41,22 @@ RECOMP_OPT := -O2
 # arm64 is weakly ordered: guest memory accesses get x86-like ordering (runtime.h RECOMP_TSO); tso=0 to measure.
 TSO ?= 1
 RECOMP_EXTRA := $(if $(filter 1,$(TSO)),-DRECOMP_TSO)
+# The exe's code does not test the alignment of its accesses: main.cpp emulates the unaligned ones (SIGBUS), functions
+# where they are common are listed in tools/recomp/game.py. The DLLs keep the test.
+TSO_FAULT ?= 1
+$(OUT)/gen/%.o: RECOMP_EXTRA += $(if $(filter 1,$(TSO_FAULT)),-DRECOMP_TSO_FAULT)
 DEP_INCLUDES := -I$(DEPS)/include
 LDFLAGS := -shared -Wl,-Bsymbolic -static-libstdc++ -Wl,--no-undefined -L$(DEPS)/lib -ldxvk_d3d9 -lFAudio -lSDL2 -llog -landroid
+# The code a gameplay frame runs, laid out together: tools/symbol_order.py makes ORDER from a PC profile (kept
+# outside the repository). A section per function lets lld move them.
+ifeq ($(ABI),arm64-v8a)
+RECOMP_EXTRA += -ffunction-sections
+CXXFLAGS += -ffunction-sections
+ORDER ?= $(HOME)/outlast-re-data/android.order
+ifneq ($(wildcard $(ORDER)),)
+LDFLAGS_ORDER := -Wl,--symbol-ordering-file=$(ORDER) -Wl,--no-warn-symbol-ordering
+endif
+endif
 # Adreno: Turnip and libadrenotools from android/build-turnip.sh (arm64 only; built without them otherwise).
 TURNIP ?= $(HOME)/outlast-re-data/android-turnip
 ifneq ($(and $(filter arm64-v8a,$(ABI)),$(wildcard $(TURNIP)/lib/libadrenotools.a)),)
@@ -92,7 +106,7 @@ $(OUT)/libturnipprobe.so: turnip_probe.cpp turnip_load.h
 		-I$(TURNIP)/include -o $@ $< -L$(TURNIP)/lib -ladrenotools -llinkernsbypass -ldl -llog
 
 $(OUT)/$(BINARY): $(OBJS)
-	$(CXX) -o $@ $^ $(LDFLAGS)
+	$(CXX) -o $@ $^ $(LDFLAGS) $(LDFLAGS_ORDER)
 
 $(OUT)/bink.o: CXXFLAGS += $(BINK_FLAGS)
 

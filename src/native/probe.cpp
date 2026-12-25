@@ -27,7 +27,8 @@ constexpr int kMaxThreads = 256;
 ProbeMark g_marks[kMaxThreads];
 std::atomic<int> g_count{0};
 std::mutex g_mu;
-std::unordered_map<uint32_t, uint32_t> g_hist[kMaxThreads];  // samples per slot since the last frame
+// samples per slot since the last frame; never destroyed: the detached watcher outlives an exit() from another thread
+auto* const g_hist = new std::unordered_map<uint32_t, uint32_t>[kMaxThreads];
 uint32_t g_samples;
 
 void Watch() {

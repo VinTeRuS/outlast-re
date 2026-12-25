@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "guest.h"
+#include "tso_fault.h"
 #include "win.h"
 
 namespace native {
@@ -104,6 +105,10 @@ void Log(const char* fmt, ...) {
         std::string msg = err + strlen("appError called: ");
         if (msg.find("Failed to load package") != std::string::npos)
             msg += "\n\nSome game files are missing: copy the whole game folder from the PC again.";
+        const size_t q = msg.find("load shader file '"), end = msg.rfind('\'');
+        if (q != std::string::npos && end > q + 18)
+            msg += "\n\nCopy Engine/Shaders/Binaries/" + msg.substr(q + 18, end - q - 18) +
+                   ".bin from the PC again: it is missing or damaged.";
         StartupFailure(msg.c_str());
     }
 }
@@ -148,7 +153,41 @@ void DescribeAddress(char* out, size_t size, const char* what, uintptr_t address
     }
 }
 
+#if defined(__aarch64__)
+// Generated code built with RECOMP_TSO_FAULT faults on unaligned data: do the access here and go on behind it.
+bool EmulateUnaligned(siginfo_t* info, void* context) {
+    if (info->si_code != BUS_ADRALN) return false;
+    auto& mc = static_cast<ucontext_t*>(context)->uc_mcontext;
+    uint32_t insn;
+    memcpy(&insn, reinterpret_cast<void*>(mc.pc), 4);
+    if (!RecompTsoEmulate(insn, reinterpret_cast<uint64_t*>(mc.regs), mc.sp)) return false;
+    // Every fault costs microseconds: functions that show up here often belong into UNALIGNED (tools/recomp/game.py).
+    // The log is safe to use, only guest code gets here.
+    static std::atomic<uint64_t> count{0};
+    const uint64_t n = count.fetch_add(1, std::memory_order_relaxed) + 1;
+    if ((n & (n - 1)) == 0) {
+        char line[512];
+        DescribeAddress(line, sizeof(line), "pc", mc.pc);
+        Log("unaligned access %llu, %s", (unsigned long long)n, line + strlen("crash: "));
+    }
+    // Each instruction that got here 1000 times once: the powers of two above only show the busiest one.
+    static struct { uint64_t pc; uint32_t hits; } seen[256];
+    auto& slot = seen[(mc.pc >> 2) % 256];
+    if (slot.pc != mc.pc) slot = {mc.pc, 0};
+    if (++slot.hits == 1000) {
+        char line[512];
+        DescribeAddress(line, sizeof(line), "pc", mc.pc);
+        Log("unaligned access, 1000 times: %s", line + strlen("crash: "));
+    }
+    mc.pc += 4;
+    return true;
+}
+#endif
+
 void OnCrash(int sig, siginfo_t* info, void* context) {
+#if defined(__aarch64__)
+    if (sig == SIGBUS && EmulateUnaligned(info, context)) return;
+#endif
     VulkanDriverCrashed();  // a crash before the driver is confirmed: auto mode avoids Turnip next time
     char line[512];
     snprintf(line, sizeof(line), "crash: signal %d (%s) code %d addr %p on tid %d", sig, strsignal(sig), info->si_code,
